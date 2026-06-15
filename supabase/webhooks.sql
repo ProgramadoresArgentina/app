@@ -1,0 +1,26 @@
+-- ════════════════════════════════════════════════════════════════
+-- Webhook de push — NO es una migración: ejecutalo a mano
+-- ════════════════════════════════════════════════════════════════
+-- El fan-out de notificaciones (Edge Function send-push) se dispara con un
+-- Database Webhook en INSERT de public.messages.
+--
+-- Opción A (recomendada en cloud): Dashboard → Database → Webhooks →
+--   Create webhook → tabla public.messages, evento INSERT, tipo HTTP,
+--   URL https://<project-ref>.supabase.co/functions/v1/send-push,
+--   header Authorization: Bearer <SERVICE_ROLE_KEY>.
+--
+-- Opción B (SQL, sirve para local): reemplazá los placeholders y ejecutá:
+
+-- create extension if not exists pg_net;
+--
+-- create trigger messages_send_push_webhook
+--   after insert on public.messages
+--   for each row
+--   execute function supabase_functions.http_request(
+--     -- Local: http://host.docker.internal:54321/functions/v1/send-push
+--     'REEMPLAZAR_URL_FUNCION_SEND_PUSH',
+--     'POST',
+--     '{"Content-Type":"application/json","Authorization":"Bearer REEMPLAZAR_SERVICE_ROLE_KEY"}',
+--     '{}',
+--     '1000'
+--   );

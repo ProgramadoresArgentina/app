@@ -1,0 +1,22 @@
+# El código de la app Expo vive en su propio repo
+app/
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+
+# Docker / MinIO local data
+infra/minio-data/
+
+# Environment
+.env
+.env.local
+.env.prod
+infra/.env.prod
+
+# OS / IDE
+.DS_Store
+*.log
+*.tsbuildinfo
+node_modules/
+coverage/
