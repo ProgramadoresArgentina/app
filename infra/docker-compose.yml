@@ -1,58 +1,49 @@
-# Infraestructura local de desarrollo para Programadores Argentina.
+# Programadores Argentina — VPS (MinIO únicamente)
 #
-# Servicios:
-#   - MinIO: storage S3-compatible para media.
+# Supabase Cloud maneja: DB, Auth, Realtime, Storage, Edge Functions
+# Este compose solo levanta MinIO para el almacenamiento de media.
 #
-# Para Coolify (producción):
-#   - Setear MINIO_PUBLIC_URL=https://s3.tudominio.com en .env
-#   - MINIO_SERVER_URL hace que las presigned URLs usen el dominio público.
-#
-# Uso local:
-#   cp ../.env.example ../.env
-#   docker compose up -d
-#   npx cloudflared tunnel --url http://localhost:9000   # exponer para dev
+# En Coolify: apuntar a este archivo, setear las variables de abajo.
+# Local:      docker compose up -d  (usa defaults de .env)
 
 services:
+
   minio:
     image: minio/minio:latest
-    container_name: pa-minio
-    command: server /data --console-address ":9001"
     restart: unless-stopped
     ports:
-      - "9000:9000"  # API S3
-      - "9001:9001"  # Consola web
+      - "9000:9000"
+      - "9001:9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pa-minio-admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pa-minio-secret-cambiame}
-      # En Coolify: setear al dominio público para que las presigned URLs
-      # apunten al host correcto. Dejar vacío en dev (se usa el tunnel URL).
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-pa-minio-admin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
       MINIO_SERVER_URL: ${MINIO_PUBLIC_URL:-}
       MINIO_BROWSER_REDIRECT_URL: ${MINIO_CONSOLE_URL:-}
     volumes:
       - minio-data:/data
+    command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 5
 
   minio-init:
     image: minio/mc:latest
-    container_name: pa-minio-init
     depends_on:
       minio:
         condition: service_healthy
     restart: "no"
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-pa-minio-admin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-media}
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
-      mc mb --ignore-existing local/media &&
-      mc anonymous set none local/media &&
-      echo 'Bucket media listo.'
+        mc alias set local http://minio:9000 $$S3_ACCESS_KEY $$S3_SECRET_KEY &&
+        mc mb --ignore-existing local/$$S3_BUCKET &&
+        echo 'Bucket listo.'
       "
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pa-minio-admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pa-minio-secret-cambiame}
 
 volumes:
   minio-data:
