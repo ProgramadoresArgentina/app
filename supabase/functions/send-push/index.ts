@@ -36,7 +36,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return errorResponse("Método no permitido", 405);
 
   const auth = req.headers.get("Authorization") ?? "";
-  if (auth !== `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`) {
+  const secret = Deno.env.get("PUSH_WEBHOOK_SECRET") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (auth !== `Bearer ${secret}`) {
     return errorResponse("No autorizado", 401);
   }
 

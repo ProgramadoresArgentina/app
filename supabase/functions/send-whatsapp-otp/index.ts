@@ -71,6 +71,14 @@ Deno.serve(async (req) => {
     return errorResponse("Servicio de WhatsApp no configurado.", 503);
   }
 
+  // Si el destino es el propio número de la sesión WPPConnect, no se puede
+  // enviar por WhatsApp. Devolvemos el código en la respuesta para uso de dev.
+  const ownPhone = Deno.env.get("WPPCONNECT_OWN_PHONE") ?? "";
+  if (ownPhone && normalized === ownPhone) {
+    console.log(`[dev] OTP para número propio ${normalized}: ${otp}`);
+    return json({ ok: true, _dev_code: otp });
+  }
+
   const waId = normalized + "@c.us";
   const message =
     `🔐 Tu código de acceso a *Programadores Argentina* es:\n\n*${otp}*\n\nVálido por 10 minutos. No lo compartas con nadie.`;

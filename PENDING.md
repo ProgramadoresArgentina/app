@@ -40,6 +40,11 @@ Lo que quedó afuera o a medias, con el camino concreto para completarlo.
 
 Este repo se generó en un entorno sin emuladores ni Docker corriendo, por lo que **no se ejecutaron**: `supabase start` (migraciones aplicadas), `docker compose up` (MinIO), el bundler de Expo en dispositivo, ni builds de EAS. Sí se ejecutó `npm install` + `tsc --noEmit` sobre la app. El flujo crítico (auth → chat → media → realtime → push) está implementado end-to-end pero el primer arranque en un entorno real puede requerir ajustes menores (ver smoke test del README).
 
-- **Push y notas de voz** requieren dev build (no Expo Go) — documentado en README.
+- **Push notifications (producción):** infraestructura completa y funcional en Expo Go. Para builds de producción falta:
+  1. ~~**EAS projectId:**~~ ✓ hecho — `ce8565e2-94b0-4726-ab75-ded11a517095` en `app.json` (`extra.eas.projectId`). Proyecto: `@juansemastrangelo/programadores-argentina`.
+  2. **Android (FCM):** bajar `google-services.json` de Firebase Console → `app/android/app/`. Sin esto, las push no llegan en builds de producción Android.
+  3. **iOS (APNs):** al hacer el build de distribución con EAS, correr `eas credentials` para configurar el certificado APNs. EAS puede manejarlo automáticamente.
+  4. **Webhook ya aplicado:** `pg_net` habilitado + trigger `on_new_message_push_notify` activo en Cloud. Edge Function `send-push` deployada. Si se resetea la DB, re-aplicar `supabase/webhooks.sql`.
+- **Notas de voz** requieren dev build (no Expo Go).
 - **SMS OTP** queda deshabilitado hasta configurar un provider (Twilio/MessageBird) en `supabase/config.toml [auth.sms]`; la UI ya contempla el caso con un mensaje claro.
 - **`google-services.json`** (FCM) no está en el repo: bajarlo de Firebase Console.
