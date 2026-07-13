@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import { fonts, softUI, useTheme } from '@/theme';
+import { fonts, softUI } from '@/theme';
 import { useSession } from '@/stores/session';
 import { useMediaUrl } from '@/lib/media';
 import type { Profile } from '@/lib/types';
@@ -71,7 +71,6 @@ function ProfileTabButton(props: any) {
 }
 
 export default function TabsLayout() {
-  const t = useTheme();
   const profile = useSession((s) => s.profile);
   const { url: avatarUrl } = useMediaUrl(profile?.avatar_key);
 
@@ -80,20 +79,24 @@ export default function TabsLayout() {
       initialRouteName="chats"
       screenOptions={{
         headerShown: false,
-        tabBarShowLabel: false,
-        tabBarActiveTintColor: t.colors.primary,
-        tabBarInactiveTintColor: t.dark ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.35)',
-        // iOS: sin backgroundColor → glass nativo (translucent por defecto)
-        // Android: fondo sólido
-        tabBarStyle: Platform.select({
-          ios: { position: 'absolute' },
-          default: { backgroundColor: t.colors.surface },
-        }),
+        tabBarShowLabel: true,
+        tabBarLabelStyle: {
+          fontFamily: fonts.bodyMedium,
+          fontSize: 10,
+        },
+        // Tab bar siempre oscura (paleta softUI), sin importar el tema del sistema.
+        tabBarActiveTintColor: softUI.accent,
+        tabBarInactiveTintColor: softUI.iconMuted,
+        tabBarStyle: {
+          backgroundColor: softUI.bgCard,
+          borderTopColor: softUI.borderSoft,
+        },
       }}
     >
       <Tabs.Screen
         name="chats"
         options={{
+          title: 'Chats',
           tabBarIcon: ({ focused, color, size }) =>
             <AnimatedIcon name="chatbubbles-outline" nameActive="chatbubbles" focused={focused} color={color} size={size} />,
         }}
@@ -101,6 +104,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="spaces"
         options={{
+          title: 'Espacios',
           tabBarIcon: ({ focused, color, size }) =>
             <AnimatedIcon name="calendar-outline" nameActive="calendar" focused={focused} color={color} size={size} />,
         }}
@@ -110,18 +114,10 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="settings"
         options={{
+          title: 'Tú',
           tabBarButton: (props) => <ProfileTabButton {...props} />,
           tabBarIcon: ({ focused, color, size }) =>
             <ProfileTabIcon focused={focused} color={color} size={size} profile={profile} avatarUrl={avatarUrl} />,
-          // Ajustes usa una paleta fija oscura (dark soft UI) sin importar el
-          // tema del sistema, así que la tab bar tiene que matchear esa
-          // paleta acá en vez de heredar t.colors (blanco en light mode).
-          tabBarActiveTintColor: softUI.accent,
-          tabBarInactiveTintColor: softUI.iconMuted,
-          tabBarStyle: Platform.select({
-            ios: { position: 'absolute' },
-            default: { backgroundColor: softUI.bgCard },
-          }),
         }}
       />
     </Tabs>

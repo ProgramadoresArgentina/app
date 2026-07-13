@@ -2,14 +2,10 @@
 supabase/.temp/
 supabase/.branches/
 
-# Docker / MinIO local data
-infra/minio-data/
-
 # Environment
 .env
 .env.local
 .env.prod
-infra/.env.prod
 
 # OS / IDE
 .DS_Store

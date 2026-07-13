@@ -17,7 +17,7 @@ Lo que quedó afuera o a medias, con el camino concreto para completarlo.
 ## Mensajería
 
 - **Share-sheet nativo del SO (compartir DESDE otras apps hacia un chat):** la pantalla receptora `app/share.tsx` existe (deep link `paapp://share?text=…`), pero registrar la app en el share-sheet de iOS/Android requiere [`expo-share-intent`](https://github.com/achorein/expo-share-intent) + dev build: agregar el plugin a `app.json`, mapear el intent a `/share` con el texto/archivos recibidos. ~2-4 h.
-- **Reenviar media real:** hoy reenviar un mensaje con archivo manda solo el texto. Camino: edge function `copy-media` que valide membresía en ambas conversaciones y haga `CopyObject` en MinIO hacia la key del mensaje nuevo.
+- **Reenviar media real:** hoy reenviar un mensaje con archivo manda solo el texto. Camino: edge function `copy-media` que valide membresía en ambas conversaciones y haga `storage.from('media').copy()` en Supabase Storage hacia la key del mensaje nuevo.
 - **Recibos entregado/leído en tiempo real finos:** `get_receipts` se refresca al recibir cambios de `conversation_members` por realtime (o polling de respaldo); si se quisiera granularidad por mensaje individual en grupos enormes habría que evaluar una tabla de receipts particionada.
 - **Sincronización de gap al reconectar:** la app refetchea la primera página y vacía la cola al volver online; falta un sync por cursor desde el último mensaje cacheado para gaps largos (query `created_at > last_cached` paginada antes de habilitar el scroll).
 - **Edición con historial** y ventana de tiempo límite para editar/eliminar (hoy sin límite).
@@ -25,7 +25,7 @@ Lo que quedó afuera o a medias, con el camino concreto para completarlo.
 ## Comunidad
 
 - **Canales tipo broadcast con UI propia:** el backend ya soporta `type='channel'` (solo publishers insertan, por RLS); falta UI de creación/gestión. ~1 día.
-- **Bolsa de trabajo: postulación interna** (tabla `job_applications` + CV adjunto vía MinIO) — hoy el botón postula vía URL externa o mailto.
+- **Bolsa de trabajo: postulación interna** (tabla `job_applications` + CV adjunto vía Supabase Storage) — hoy el botón postula vía URL externa o mailto.
 - **Cola de moderación: acciones masivas y auditoría** (tabla `moderation_log`).
 
 ## Infra / producción
@@ -38,7 +38,7 @@ Lo que quedó afuera o a medias, con el camino concreto para completarlo.
 
 ## No ejecutable en este entorno (sin mocks silenciosos)
 
-Este repo se generó en un entorno sin emuladores ni Docker corriendo, por lo que **no se ejecutaron**: `supabase start` (migraciones aplicadas), `docker compose up` (MinIO), el bundler de Expo en dispositivo, ni builds de EAS. Sí se ejecutó `npm install` + `tsc --noEmit` sobre la app. El flujo crítico (auth → chat → media → realtime → push) está implementado end-to-end pero el primer arranque en un entorno real puede requerir ajustes menores (ver smoke test del README).
+Este repo se generó en un entorno sin emuladores ni Docker corriendo, por lo que **no se ejecutaron**: `supabase start` (migraciones aplicadas), el bundler de Expo en dispositivo, ni builds de EAS. Sí se ejecutó `npm install` + `tsc --noEmit` sobre la app. El flujo crítico (auth → chat → media → realtime → push) está implementado end-to-end pero el primer arranque en un entorno real puede requerir ajustes menores (ver smoke test del README).
 
 - **Push notifications (producción):** infraestructura completa y funcional en Expo Go. Para builds de producción falta:
   1. ~~**EAS projectId:**~~ ✓ hecho — `ce8565e2-94b0-4726-ab75-ded11a517095` en `app.json` (`extra.eas.projectId`). Proyecto: `@juansemastrangelo/programadores-argentina`.

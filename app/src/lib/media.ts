@@ -1,5 +1,5 @@
 /**
- * Utilidades de media: compresión de imágenes, URLs firmadas de MinIO
+ * Utilidades de media: compresión de imágenes, URLs firmadas de Supabase Storage
  * (vía Edge Functions) y subida con progreso/cancelación.
  */
 import { useQuery } from '@tanstack/react-query';

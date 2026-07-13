@@ -1,4 +1,4 @@
-// get-upload-url: emite una presigned URL de PUT hacia MinIO.
+// get-upload-url: emite una presigned URL de PUT hacia Supabase Storage.
 // Valida: usuario autenticado + miembro con permiso de publicar en la
 // conversación + MIME permitido + tamaño máximo por tipo.
 // Estructura del bucket: media/{conversation_id}/{message_id}/{uuid}.{ext}

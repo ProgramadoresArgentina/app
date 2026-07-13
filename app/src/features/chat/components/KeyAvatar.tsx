@@ -3,7 +3,7 @@ import React from 'react';
 import { Avatar } from '@/components/ui';
 import { useMediaUrl } from '@/lib/media';
 
-/** Avatar que resuelve avatar_key (MinIO) a URL firmada. */
+/** Avatar que resuelve avatar_key (Supabase Storage) a URL firmada. */
 export function KeyAvatar({
   name,
   avatarKey,
