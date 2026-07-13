@@ -1,0 +1,18 @@
+import React from 'react';
+
+import { Avatar } from '@/components/ui';
+import { useMediaUrl } from '@/lib/media';
+
+/** Avatar que resuelve avatar_key (MinIO) a URL firmada. */
+export function KeyAvatar({
+  name,
+  avatarKey,
+  size = 44,
+}: {
+  name: string;
+  avatarKey: string | null | undefined;
+  size?: number;
+}) {
+  const { url } = useMediaUrl(avatarKey);
+  return <Avatar name={name} uri={url} size={size} />;
+}

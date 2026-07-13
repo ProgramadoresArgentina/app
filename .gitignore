@@ -1,6 +1,3 @@
-# El código de la app Expo vive en su propio repo
-app/
-
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
