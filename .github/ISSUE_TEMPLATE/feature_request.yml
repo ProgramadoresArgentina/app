@@ -1,0 +1,25 @@
+name: ✨ Propuesta de funcionalidad
+description: Proponer algo nuevo o una mejora
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qué problema resuelve
+      description: Qué necesidad de la comunidad no está cubierta hoy
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo te imaginás que funcione
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+      description: Otras formas de resolverlo que descartaste, si aplica
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Reportar una vulnerabilidad de seguridad
+    url: https://github.com/ProgramadoresArgentina/app/security/advisories/new
+    about: No uses issues públicos para temas de seguridad. Ver SECURITY.md
+  - name: ❓ Preguntas y dudas
+    url: https://github.com/ProgramadoresArgentina/app/discussions
+    about: Para dudas generales sobre cómo contribuir o usar el proyecto

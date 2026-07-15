@@ -72,3 +72,17 @@ cd app && npx expo start
 
 - [`DECISIONS.md`](DECISIONS.md) — decisiones de arquitectura con justificación
 - [`PENDING.md`](PENDING.md) — features pendientes y camino para implementarlas
+
+## Contribuir
+
+Este proyecto es open source y recibe contribuciones de la comunidad. Antes de abrir un PR, leé:
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de fork, ramas, y requisitos para mergear a `main`
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — normas de convivencia
+- [`SECURITY.md`](SECURITY.md) — cómo reportar vulnerabilidades (no uses issues públicos)
+
+`main` está protegida: todo cambio entra por Pull Request con al menos 1 aprobación y CI en verde.
+
+## Licencia
+
+[Apache 2.0](LICENSE)
