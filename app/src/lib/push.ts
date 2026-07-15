@@ -121,7 +121,11 @@ export function setupNotificationHandlers(router: Router): () => void {
       const match = url.match(/^paapp:\/\/chat\/([0-9a-f-]{36})$/i);
       if (match && match[1]) {
         router.push({ pathname: '/chat/[id]', params: { id: match[1] } });
+        return;
       }
+      // Recordatorios de eventos y avisos de empleos
+      if (/^paapp:\/\/events$/i.test(url)) router.push('/events');
+      else if (/^paapp:\/\/jobs$/i.test(url)) router.push('/(tabs)/jobs');
     };
 
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {

@@ -1,253 +1,158 @@
 /**
- * Bolsa de trabajo: feed de ofertas activas con filtros y paginación.
+ * Empleos: publicaciones que llegan por la API post-job como mensaje único
+ * (descripción + link juntos). "Para vos" muestra los que encajaron con tu
+ * perfil (match por teléfono, con push dirigido).
  */
-import React, { useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Linking, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Body, Button, Centered, ErrorBanner, Input, Tag, Title } from '@/components/ui';
+
+import { Body, Centered, ErrorBanner } from '@/components/ui';
+import { CoinLoader } from '@/components/CoinLoader';
+import { PixelTag } from '@/components/Badge';
 import { PageHeader } from '@/components/PageHeader';
-import { fonts, spacing, useTheme } from '@/theme';
-import { useSession } from '@/stores/session';
-import {
-  errorMessage,
-  JOBS_PAGE_SIZE,
-  MODALITY_LABELS,
-  SENIORITY_LABELS,
-  useJobs,
-  type JobFilters,
-} from '@/features/community/hooks';
-import type { Job, JobModality, JobSeniority } from '@/lib/types';
+import { SegmentedControl } from '@/components/SegmentedControl';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { useJobPosts, useMyJobMatches, type JobPost } from '@/features/jobs/hooks';
 
-const SENIORITIES = Object.keys(SENIORITY_LABELS) as JobSeniority[];
-const MODALITIES = Object.keys(MODALITY_LABELS) as JobModality[];
+type JobsFilter = 'all' | 'match';
 
-function FilterChip({
-  label,
-  active,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
+/** Texto del empleo con URLs tapeables en lima (descripción + link juntos). */
+function JobMessage({ message }: { message: string }) {
   const t = useTheme();
+  const segments = useMemo(() => {
+    const re = /https?:\/\/[^\s<>"']+/gi;
+    const result: { text: string; url: boolean }[] = [];
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(message)) !== null) {
+      if (m.index > last) result.push({ text: message.slice(last, m.index), url: false });
+      result.push({ text: m[0], url: true });
+      last = m.index + m[0].length;
+    }
+    if (last < message.length) result.push({ text: message.slice(last), url: false });
+    return result;
+  }, [message]);
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Filtro ${label}`}
-      onPress={onPress}
-      style={{
-        backgroundColor: active ? t.colors.primary : t.colors.surfaceHigh,
-        borderRadius: 999,
-        paddingHorizontal: spacing(3.5),
-        paddingVertical: spacing(1.5),
-      }}
-    >
-      <Text
-        style={{
-          fontFamily: fonts.bodyMedium,
-          fontSize: 13,
-          color: active ? '#0E1116' : t.colors.text,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
+    <Text style={{ fontFamily: fonts.body, fontSize: 14.5, lineHeight: 21, color: t.colors.text }}>
+      {segments.map((seg, i) =>
+        seg.url ? (
+          <Text
+            key={i}
+            style={{ color: softUI.accent, fontFamily: fonts.bodyMedium }}
+            onPress={() => void Linking.openURL(seg.text)}
+          >
+            {seg.text}
+          </Text>
+        ) : (
+          seg.text
+        )
+      )}
+    </Text>
   );
 }
 
-function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
+function JobPostCard({ job, matched }: { job: JobPost; matched: boolean }) {
   const t = useTheme();
   const age = formatDistanceToNow(new Date(job.created_at), { addSuffix: true, locale: es });
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Oferta: ${job.title} en ${job.company}`}
-      onPress={onPress}
-      style={({ pressed }) => ({
+    <View
+      style={{
         backgroundColor: t.colors.surface,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: t.colors.border,
+        borderColor: matched ? `${softUI.accent}55` : softUI.borderSoft,
         padding: spacing(4),
-        gap: spacing(2),
-        opacity: pressed ? 0.85 : 1,
-      })}
+        gap: spacing(2.5),
+      }}
     >
-      <Text style={{ fontFamily: fonts.displayMedium, fontSize: 17, color: t.colors.text }}>
-        {job.title}
-      </Text>
-      <Body muted>{job.company}</Body>
-      {job.stack.length > 0 ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing(1.5) }}>
-          {job.stack.slice(0, 5).map((s) => (
-            <Tag key={s} label={s} />
-          ))}
-        </View>
-      ) : null}
-      <Body muted style={{ fontSize: 13 }}>
-        {SENIORITY_LABELS[job.seniority]} · {MODALITY_LABELS[job.modality]}
-        {job.location ? ` · ${job.location}` : ''}
-      </Body>
-      <Body muted style={{ fontSize: 12 }}>
-        Publicada {age}
-      </Body>
-    </Pressable>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2) }}>
+        <Ionicons name="briefcase" size={14} color={softUI.accent} />
+        <Body muted style={{ fontSize: 12.5, flex: 1 }}>{age}</Body>
+        {matched ? <PixelTag label="Match" /> : null}
+      </View>
+      <JobMessage message={job.message} />
+    </View>
   );
 }
 
 export default function JobsScreen() {
   const t = useTheme();
-  const router = useRouter();
-  const profile = useSession((s) => s.profile);
-  const [seniority, setSeniority] = useState<JobSeniority | undefined>(undefined);
-  const [modality, setModality] = useState<JobModality | undefined>(undefined);
-  const [stackText, setStackText] = useState('');
-  const [locationText, setLocationText] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-  const [page, setPage] = useState(0);
+  const [filter, setFilter] = useState<JobsFilter>('all');
 
-  const filters: JobFilters = {
-    seniority,
-    modality,
-    stack: stackText.trim() || undefined,
-    location: locationText.trim() || undefined,
-  };
-  const jobs = useJobs(filters, page);
+  const posts = useJobPosts();
+  const matches = useMyJobMatches();
+  const matchedIds = matches.data ?? new Set<string>();
 
-  const resetPage = () => setPage(0);
+  const allItems = useMemo(
+    () => posts.data?.pages.flatMap((p) => p.items) ?? [],
+    [posts.data]
+  );
+  const items = filter === 'match' ? allItems.filter((j) => matchedIds.has(j.id)) : allItems;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <PageHeader title="Empleos" />
-      <View
-        style={{
-          flexDirection: 'row',
-          paddingHorizontal: spacing(4),
-          paddingTop: spacing(3),
-          gap: spacing(2),
-        }}
-      >
-        <Button
-          label={showFilters ? 'Ocultar filtros' : 'Filtrar'}
-          variant="secondary"
-          onPress={() => setShowFilters((v) => !v)}
-          style={{ flex: 1, minHeight: 42, paddingVertical: 8 }}
-        />
-        {profile?.is_global_admin ? (
-          <Button
-            label="Publicar oferta"
-            onPress={() => router.push('/job/new')}
-            style={{ flex: 1, minHeight: 42, paddingVertical: 8 }}
-          />
-        ) : null}
-      </View>
 
-      {showFilters ? (
-        <View style={{ paddingHorizontal: spacing(4), paddingTop: spacing(3), gap: spacing(3) }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-            <View style={{ flexDirection: 'row', gap: spacing(2) }}>
-              {SENIORITIES.map((s) => (
-                <FilterChip
-                  key={s}
-                  label={SENIORITY_LABELS[s]}
-                  active={seniority === s}
-                  onPress={() => {
-                    setSeniority((cur) => (cur === s ? undefined : s));
-                    resetPage();
-                  }}
-                />
-              ))}
-            </View>
-          </ScrollView>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-            <View style={{ flexDirection: 'row', gap: spacing(2) }}>
-              {MODALITIES.map((m) => (
-                <FilterChip
-                  key={m}
-                  label={MODALITY_LABELS[m]}
-                  active={modality === m}
-                  onPress={() => {
-                    setModality((cur) => (cur === m ? undefined : m));
-                    resetPage();
-                  }}
-                />
-              ))}
-            </View>
-          </ScrollView>
-          <View style={{ flexDirection: 'row', gap: spacing(2) }}>
-            <View style={{ flex: 1 }}>
-              <Input
-                placeholder="Stack (ej: react)"
-                value={stackText}
-                onChangeText={(v) => {
-                  setStackText(v);
-                  resetPage();
-                }}
-                autoCapitalize="none"
-                accessibilityLabel="Filtrar por stack"
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Input
-                placeholder="Ubicación"
-                value={locationText}
-                onChangeText={(v) => {
-                  setLocationText(v);
-                  resetPage();
-                }}
-                accessibilityLabel="Filtrar por ubicación"
-              />
-            </View>
-          </View>
-        </View>
-      ) : null}
-
-      {jobs.isError ? (
+      {posts.isError ? (
         <ErrorBanner
-          message={`No pudimos cargar las ofertas: ${errorMessage(jobs.error)}`}
-          onRetry={() => jobs.refetch()}
+          message="No pudimos cargar los empleos."
+          onRetry={() => void posts.refetch()}
         />
       ) : null}
 
-      {jobs.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando ofertas…</Body>
-        </Centered>
-      ) : (
-        <FlatList
-          data={jobs.data?.items ?? []}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={{ padding: spacing(4), gap: spacing(3) }}
-          onEndReachedThreshold={0.4}
-          onEndReached={() => {
-            if (jobs.data?.hasMore && !jobs.isFetching) setPage((p) => p + 1);
-          }}
-          ListEmptyComponent={
-            jobs.isError ? null : (
-              <Centered>
-                <Title style={{ fontSize: 18 }}>No hay ofertas</Title>
-                <Body muted style={{ textAlign: 'center' }}>
-                  {seniority || modality || stackText || locationText
-                    ? 'No encontramos ofertas con esos filtros. Probá ajustarlos.'
-                    : 'Todavía no hay ofertas publicadas. Volvé a pasar pronto.'}
-                </Body>
-              </Centered>
-            )
-          }
-          ListFooterComponent={
-            jobs.isFetching && (jobs.data?.items.length ?? 0) >= JOBS_PAGE_SIZE ? (
-              <ActivityIndicator color={t.colors.primary} style={{ marginVertical: spacing(4) }} />
-            ) : null
-          }
-          renderItem={({ item }) => (
-            <JobCard job={item} onPress={() => router.push(`/job/${item.id}`)} />
-          )}
-        />
-      )}
+      <FlatList
+        data={items}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ padding: spacing(4), gap: spacing(3), paddingBottom: spacing(20) }}
+        ListHeaderComponent={
+          <SegmentedControl<JobsFilter>
+            value={filter}
+            onChange={setFilter}
+            style={{ marginBottom: spacing(1) }}
+            options={[
+              { key: 'all', label: 'Todos' },
+              {
+                key: 'match',
+                label: matchedIds.size > 0 ? `Para vos  ${matchedIds.size}` : 'Para vos',
+              },
+            ]}
+          />
+        }
+        ListEmptyComponent={
+          posts.isLoading ? (
+            <Centered>
+              <CoinLoader size={90} />
+              <Body muted>Cargando empleos…</Body>
+            </Centered>
+          ) : (
+            <Centered>
+              <Ionicons name="briefcase-outline" size={44} color={t.colors.textMuted} />
+              <Text style={{ fontFamily: fonts.display, fontSize: 18, color: t.colors.text }}>
+                {filter === 'match' ? 'Sin matches todavía' : 'Sin empleos por ahora'}
+              </Text>
+              <Body muted style={{ textAlign: 'center' }}>
+                {filter === 'match'
+                  ? 'Cuando un empleo encaje con tu perfil te va a llegar una notificación y lo vas a ver acá.'
+                  : 'Cuando se publique un empleo te va a llegar una notificación.'}
+              </Body>
+            </Centered>
+          )
+        }
+        onEndReached={() => {
+          if (posts.hasNextPage && !posts.isFetchingNextPage) void posts.fetchNextPage();
+        }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          posts.isFetchingNextPage ? (
+            <ActivityIndicator color={softUI.accent} style={{ paddingVertical: spacing(4) }} />
+          ) : null
+        }
+        renderItem={({ item }) => <JobPostCard job={item} matched={matchedIds.has(item.id)} />}
+      />
     </View>
   );
 }

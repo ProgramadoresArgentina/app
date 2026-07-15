@@ -7,8 +7,6 @@
  * Tipografías: Space Grotesk (display, técnica y con carácter) +
  * Inter (body, legibilidad en chat).
  */
-import { useColorScheme } from 'react-native';
-
 export const palette = {
   celeste: '#75AADB', // primario — celeste argentino
   celesteDark: '#4A86BE',
@@ -23,6 +21,13 @@ export const palette = {
   verdeAccion: '#4D6F1B', // CTA principal — botones, segmented control activo
   rojo: '#E05A4E', // errores / destructivo
   grisTexto: '#8A99A8',
+  celesteTick: '#53BDEB', // doble check de leído (estilo WhatsApp)
+  azulMencion: '#2196F3', // badge de mención @
+  verdeBadge: '#4CAF50', // badge de no leídos
+  pizarra: '#3B4A5A', // acción neutral (swipe silenciar)
+  pozo: '#12101A', // superficie más hundida que el fondo (tracks, wells)
+  glitchRed: '#FF2E63', // canal rojo del flash "RGB split" (chat DM, mensaje nuevo)
+  glitchCyan: '#00F0FF', // canal cian del flash "RGB split" (chat DM, mensaje nuevo)
 } as const;
 
 export type Theme = {
@@ -41,6 +46,11 @@ export type Theme = {
     danger: string;
     border: string;
     action: string;
+    tickRead: string;
+    mention: string;
+    unreadBadge: string;
+    neutral: string;
+    surfaceLow: string;
   };
 };
 
@@ -60,6 +70,11 @@ export const darkTheme: Theme = {
     danger: palette.rojo,
     border: '#2B3645',
     action: palette.verdeAccion,
+    tickRead: palette.celesteTick,
+    mention: palette.azulMencion,
+    unreadBadge: palette.verdeBadge,
+    neutral: palette.pizarra,
+    surfaceLow: palette.pozo,
   },
 };
 
@@ -79,6 +94,11 @@ export const lightTheme: Theme = {
     danger: '#C44539',
     border: '#DDE5EC',
     action: palette.verdeAccion,
+    tickRead: palette.celesteTick,
+    mention: palette.azulMencion,
+    unreadBadge: palette.verdeBadge,
+    neutral: palette.pizarra,
+    surfaceLow: palette.pozo,
   },
 };
 
@@ -88,6 +108,7 @@ export const fonts = {
   body: 'Inter_400Regular',
   bodyMedium: 'Inter_500Medium',
   bodyBold: 'Inter_700Bold',
+  pixel: 'Silkscreen_400Regular', // acentos "tech" (marquee del título de página)
 } as const;
 
 export const spacing = (n: number) => n * 4;
@@ -108,13 +129,15 @@ export const softUI = {
   iconMuted: '#9A9AA3',
   accent: '#B7FF00',
   danger: '#E05A4E',
+  // Heatmap de racha de chat (perfil): casi negro con verde sutil en reposo.
+  heatmapInactive: '#12211A',
   radiusCard: 16,
   radiusPill: 999,
   screenPadding: 20,
   rowHeight: 46,
 } as const;
 
+// La app es SIEMPRE dark: no sigue el tema del sistema (decisión de producto).
 export function useTheme(): Theme {
-  const scheme = useColorScheme();
-  return scheme === 'light' ? lightTheme : darkTheme;
+  return darkTheme;
 }

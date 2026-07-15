@@ -20,6 +20,7 @@ export interface Profile {
   tech_stack: string[];
   province: string;
   looking_for_work: boolean;
+  website: string | null;
   is_global_admin: boolean;
   show_presence: boolean;
   push_preview: boolean;

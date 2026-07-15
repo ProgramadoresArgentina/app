@@ -1,17 +1,19 @@
 /**
- * Perfil público de un usuario.
+ * Perfil público de un usuario: portfolio (foto, tags, bio) + acciones
+ * hacia esa persona (mensaje, bloquear, reportar).
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, View } from 'react-native';
+import { Alert, Modal, ScrollView, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { formatDistanceToNow } from 'date-fns';
-import { es } from 'date-fns/locale';
-import { Ionicons } from '@expo/vector-icons';
-import { Avatar, Body, Button, Centered, ErrorBanner, Input, Screen, Title } from '@/components/ui';
-import { spacing, useTheme } from '@/theme';
+import { Body, Button, Centered, ErrorBanner, Input, Title } from '@/components/ui';
+import { CoinLoader } from '@/components/CoinLoader';
+import { BackButton, HeaderActionButton, PageHeader } from '@/components/PageHeader';
+import { SoftCard, SoftPillButton, SoftRow, SoftScreen } from '@/components/SoftUI';
+import { ProfileView } from '@/features/community/components/ProfileView';
+import { profileShareBody, ShareToChatSheet } from '@/features/chat/components/ShareToChatSheet';
+import { softUI, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { useMediaUrl } from '@/lib/media';
-import { provinceColor } from '@/lib/itRoles';
 import {
   errorMessage,
   useBlockedUsers,
@@ -111,7 +113,6 @@ function ReportModal({
 }
 
 export default function PublicProfileScreen() {
-  const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const me = useSession((s) => s.profile);
@@ -122,7 +123,7 @@ export default function PublicProfileScreen() {
   const avatar = useMediaUrl(profile.data?.avatar_key);
 
   const [reportOpen, setReportOpen] = useState(false);
-  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const isMe = !!me && me.id === id;
@@ -135,21 +136,56 @@ export default function PublicProfileScreen() {
   };
 
   const toggleBlock = () => {
-    if (!id) return;
+    if (!id || !profile.data) return;
     setActionError(null);
     if (isBlocked) {
       unblockUser.mutate(id, { onError: (err) => setActionError(errorMessage(err)) });
       return;
     }
-    setConfirmBlock(true);
+    Alert.alert(
+      'Bloquear usuario',
+      `¿Bloquear a @${profile.data.username}? No va a poder iniciar conversaciones con vos.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Bloquear',
+          style: 'destructive',
+          onPress: () =>
+            blockUser.mutate(id, { onError: (err) => setActionError(errorMessage(err)) }),
+        },
+      ]
+    );
   };
 
   return (
-    <Screen>
-      <Stack.Screen options={{ title: 'Perfil' }} />
+    <SoftScreen style={{ paddingTop: 0 }}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <BackButton onPress={() => router.back()} />
+      <PageHeader
+        rightActions={
+          <>
+            {profile.data ? (
+              <HeaderActionButton
+                icon="share-social-outline"
+                accessibilityLabel="Compartir perfil en un chat"
+                onPress={() => setShareOpen(true)}
+              />
+            ) : null}
+            {isMe ? (
+              <HeaderActionButton
+                icon="create-outline"
+                variant="accent"
+                accessibilityLabel="Editar mi perfil"
+                onPress={() => router.push('/settings/edit-profile')}
+              />
+            ) : null}
+          </>
+        }
+      />
+
       {profile.isLoading ? (
         <Centered>
-          <ActivityIndicator color={t.colors.primary} />
+          <CoinLoader size={90} />
           <Body muted>Cargando perfil…</Body>
         </Centered>
       ) : profile.isError ? (
@@ -158,106 +194,47 @@ export default function PublicProfileScreen() {
           onRetry={() => profile.refetch()}
         />
       ) : profile.data ? (
-        <ScrollView contentContainerStyle={{ padding: spacing(5), gap: spacing(4) }}>
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: softUI.screenPadding,
+            paddingTop: spacing(5),
+            paddingBottom: spacing(8),
+          }}
+          showsVerticalScrollIndicator={false}
+        >
           {actionError ? <ErrorBanner message={actionError} /> : null}
 
-          <View style={{ alignItems: 'center', gap: spacing(3) }}>
-            <Avatar name={profile.data.display_name} uri={avatar.url} size={96} />
-            <View style={{ alignItems: 'center', gap: spacing(1) }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2) }}>
-                <Title>{profile.data.display_name}</Title>
-                {profile.data.looking_for_work ? (
-                  <Ionicons name="briefcase" size={20} color="#4CAF50" accessibilityLabel="Buscando trabajo" />
-                ) : null}
-              </View>
-              {profile.data.tech_stack?.[0] ? (
-                <Body muted style={{ fontSize: 13, fontFamily: 'SpaceGrotesk-Medium' }}>
-                  {profile.data.tech_stack[0]}
-                </Body>
-              ) : null}
-              {null}
-              {profile.data.province ? (
-                <Body
-                  style={{
-                    fontSize: 13,
-                    color: provinceColor(profile.data.province),
-                    fontFamily: 'SpaceGrotesk-Medium',
-                  }}
-                >
-                  📍 {profile.data.province}
-                </Body>
-              ) : null}
-              {profile.data.show_presence && profile.data.last_seen_at ? (
-                <Body muted style={{ fontSize: 13 }}>
-                  Última vez{' '}
-                  {formatDistanceToNow(new Date(profile.data.last_seen_at), {
-                    addSuffix: true,
-                    locale: es,
-                  })}
-                </Body>
-              ) : null}
-            </View>
-          </View>
-
-          {profile.data.bio ? (
-            <Body style={{ textAlign: 'center', lineHeight: 22 }}>{profile.data.bio}</Body>
-          ) : null}
-
-
-          {isMe ? (
-            <Button label="Editar mi perfil" onPress={() => router.push('/settings/edit-profile')} />
-          ) : (
-            <View style={{ gap: spacing(3) }}>
-              <Button
-                label="Enviar mensaje"
-                onPress={startDm}
-                disabled={isBlocked}
-              />
-              {isBlocked ? (
-                <Body muted style={{ textAlign: 'center', fontSize: 13 }}>
-                  Bloqueaste a esta persona. Desbloqueala para enviarle mensajes.
-                </Body>
-              ) : null}
-
-              {confirmBlock ? (
-                <View style={{ gap: spacing(2) }}>
-                  <Body muted style={{ textAlign: 'center' }}>
-                    ¿Bloquear a @{profile.data.username}? No va a poder iniciar conversaciones con
-                    vos.
-                  </Body>
-                  <View style={{ flexDirection: 'row', gap: spacing(3) }}>
-                    <Button
-                      label="Cancelar"
-                      variant="secondary"
-                      onPress={() => setConfirmBlock(false)}
-                      style={{ flex: 1 }}
-                    />
-                    <Button
-                      label="Sí, bloquear"
-                      variant="danger"
-                      loading={blockUser.isPending}
-                      onPress={() =>
-                        blockUser.mutate(id as string, {
-                          onSuccess: () => setConfirmBlock(false),
-                          onError: (err) => setActionError(errorMessage(err)),
-                        })
-                      }
-                      style={{ flex: 1 }}
-                    />
-                  </View>
-                </View>
-              ) : (
-                <Button
-                  label={isBlocked ? 'Desbloquear' : 'Bloquear'}
-                  variant="secondary"
-                  loading={unblockUser.isPending}
-                  onPress={toggleBlock}
+          <ProfileView profile={profile.data} avatarUrl={avatar.url}>
+            {!isMe ? (
+              <View style={{ gap: 14 }}>
+                <SoftPillButton
+                  label="Enviar mensaje"
+                  icon="chatbubble-outline"
+                  onPress={startDm}
+                  style={{ marginHorizontal: 0, opacity: isBlocked ? 0.5 : 1 }}
                 />
-              )}
+                {isBlocked ? (
+                  <Body muted style={{ textAlign: 'center', fontSize: 13 }}>
+                    Bloqueaste a esta persona. Desbloqueala para enviarle mensajes.
+                  </Body>
+                ) : null}
 
-              <Button label="Reportar" variant="ghost" onPress={() => setReportOpen(true)} />
-            </View>
-          )}
+                <SoftCard>
+                  <SoftRow
+                    icon={isBlocked ? 'lock-open-outline' : 'lock-closed-outline'}
+                    label={isBlocked ? 'Desbloquear' : 'Bloquear'}
+                    onPress={toggleBlock}
+                  />
+                  <SoftRow
+                    icon="flag-outline"
+                    label="Reportar"
+                    danger
+                    onPress={() => setReportOpen(true)}
+                  />
+                </SoftCard>
+              </View>
+            ) : null}
+          </ProfileView>
 
           {id ? (
             <ReportModal
@@ -268,6 +245,14 @@ export default function PublicProfileScreen() {
           ) : null}
         </ScrollView>
       ) : null}
-    </Screen>
+
+      {profile.data ? (
+        <ShareToChatSheet
+          visible={shareOpen}
+          onClose={() => setShareOpen(false)}
+          body={profileShareBody(profile.data)}
+        />
+      ) : null}
+    </SoftScreen>
   );
 }

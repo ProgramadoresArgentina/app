@@ -20,13 +20,16 @@ import {
   SpaceGrotesk_700Bold,
 } from '@expo-google-fonts/space-grotesk';
 import { Inter_400Regular, Inter_500Medium, Inter_700Bold } from '@expo-google-fonts/inter';
+import { Silkscreen_400Regular } from '@expo-google-fonts/silkscreen';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { preloadCoin } from '@/components/CoinLoader';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { registerForPushNotifications, setupNotificationHandlers } from '@/lib/push';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
+import { useNotificationsRealtime } from '@/features/notifications/hooks';
 import { useTheme } from '@/theme';
 import type { Profile } from '@/lib/types';
 
@@ -36,6 +39,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const { session, profile, loading, setSession, setProfile, setLoading } = useSession();
   const segments = useSegments();
   const router = useRouter();
+
+  useNotificationsRealtime();
 
   // Handler de notificaciones: una sola vez al arrancar.
   useEffect(() => {
@@ -101,7 +106,13 @@ export default function RootLayout() {
     Inter_400Regular,
     Inter_500Medium,
     Inter_700Bold,
+    Silkscreen_400Regular,
   });
+
+  // Precalentar el cache de la moneda de loading apenas arranca la app.
+  useEffect(() => {
+    preloadCoin();
+  }, []);
 
   useEffect(() => {
     if (fontsLoaded) SplashScreen.hideAsync();

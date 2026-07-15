@@ -8,7 +8,6 @@ import { supabase } from '@/lib/supabase';
 import { queryKeys } from '@/lib/queryClient';
 import { useSession } from '@/stores/session';
 import type {
-  Conversation,
   Job,
   JobModality,
   JobSeniority,
@@ -18,33 +17,8 @@ import type {
 } from '@/lib/types';
 
 // ════════════════════════════════════════════════════════════════
-// Espacios temáticos
+// Grupos/espacios encontrados por búsqueda (unirse a un grupo público)
 // ════════════════════════════════════════════════════════════════
-
-export interface SpaceListItem extends Conversation {
-  member_count: number;
-}
-
-/** Directorio de espacios públicos con cantidad de miembros. */
-export function useSpaces() {
-  return useQuery({
-    queryKey: queryKeys.spaces,
-    queryFn: async (): Promise<SpaceListItem[]> => {
-      const { data, error } = await supabase
-        .from('conversations')
-        .select('*, members:conversation_members(count)')
-        .eq('type', 'topic_space')
-        .eq('is_public', true)
-        .order('created_at', { ascending: true });
-      if (error) throw error;
-      type Row = Conversation & { members: { count: number }[] };
-      return ((data ?? []) as Row[]).map(({ members, ...conv }) => ({
-        ...conv,
-        member_count: members[0]?.count ?? 0,
-      }));
-    },
-  });
-}
 
 /** IDs de conversaciones donde el usuario actual es miembro. */
 export function useMyMemberships() {
@@ -72,27 +46,6 @@ export function useJoinSpace() {
       return conversationId;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.spaces });
-      qc.invalidateQueries({ queryKey: queryKeys.chats });
-      qc.invalidateQueries({ queryKey: ['memberships'] });
-    },
-  });
-}
-
-export function useCreateSpace() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { title: string; description: string; topic: string }) => {
-      const { data, error } = await supabase.rpc('create_space', {
-        p_title: input.title,
-        p_description: input.description,
-        p_topic: input.topic,
-      });
-      if (error) throw error;
-      return data as string;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.spaces });
       qc.invalidateQueries({ queryKey: queryKeys.chats });
       qc.invalidateQueries({ queryKey: ['memberships'] });
     },
@@ -240,6 +193,7 @@ export interface ProfileUpdate {
   tech_stack?: string[];
   province?: string;
   looking_for_work?: boolean;
+  website?: string | null;
   avatar_key?: string | null;
   show_presence?: boolean;
   push_preview?: boolean;

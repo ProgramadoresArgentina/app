@@ -317,18 +317,13 @@ export default function ChatRoom() {
     [messages, messagesQuery]
   );
 
-  const handleOpenDM = useCallback(
-    async (targetUserId: string) => {
-      if (!userId || targetUserId === userId) return;
-      const { data, error } = await supabase.rpc('create_dm', { p_other_user: targetUserId });
-      if (error || !data) {
-        Alert.alert('Error', 'No pudimos abrir el chat privado.');
-        return;
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
-      router.push(`/chat/${data as string}`);
+  // Tocar el nombre de un miembro abre su perfil (portfolio público).
+  const handleOpenProfile = useCallback(
+    (targetUserId: string) => {
+      if (!targetUserId) return;
+      router.push(`/user/${targetUserId}`);
     },
-    [userId, router]
+    [router]
   );
 
   // Scroll inicial al primer mensaje no leído (solo la primera vez que cargan datos).
@@ -440,12 +435,12 @@ export default function ChatRoom() {
             onForward={setForwarding}
             onPin={(mid) => void handlePin(mid)}
             onPressReply={(mid) => void scrollToMessage(mid)}
-            onPressSender={isGroup ? (sid) => void handleOpenDM(sid) : undefined}
+            onPressSender={isGroup ? handleOpenProfile : undefined}
           />
         </View>
       );
     },
-    [messages, isGroup, canModerate, pinnedMessageId, receipts, scrollToMessage, unreadBadge, highlightedMessageId, handlePin, handleOpenDM]
+    [messages, isGroup, canModerate, pinnedMessageId, receipts, scrollToMessage, unreadBadge, highlightedMessageId, handlePin, handleOpenProfile]
   );
 
   const showFab = !atBottom;

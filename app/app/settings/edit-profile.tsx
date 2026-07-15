@@ -9,6 +9,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '@/components/ui';
+import { BackButton } from '@/components/PageHeader';
 import {
   SoftCard,
   SoftHeader,
@@ -44,6 +45,7 @@ export default function EditProfileScreen() {
   const [province, setProvince] = useState<string>(profile?.province ?? '');
   const [provincePickerOpen, setProvincePickerOpen] = useState(false);
   const [lookingForWork, setLookingForWork] = useState(profile?.looking_for_work ?? false);
+  const [website, setWebsite] = useState(profile?.website ?? '');
   const [localAvatarUri, setLocalAvatarUri] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +104,7 @@ export default function EditProfileScreen() {
         tech_stack: role ? [role] : [],
         province,
         looking_for_work: lookingForWork,
+        website: website.trim() || null,
       },
       {
         onSuccess: () => router.back(),
@@ -114,7 +117,8 @@ export default function EditProfileScreen() {
     return (
       <SoftScreen>
         <Stack.Screen options={{ headerShown: false }} />
-        <SoftHeader title="Editar perfil" onBack={() => router.back()} />
+        <SoftHeader title="Editar perfil" />
+        <BackButton onPress={() => router.back()} />
         <Text style={{ padding: softUI.screenPadding, color: softUI.danger, fontFamily: fonts.body }}>
           No encontramos tu perfil. Volvé a iniciar sesión.
         </Text>
@@ -125,7 +129,8 @@ export default function EditProfileScreen() {
   return (
     <SoftScreen>
       <Stack.Screen options={{ headerShown: false }} />
-      <SoftHeader title="Editar perfil" onBack={() => router.back()} />
+      <SoftHeader title="Editar perfil" />
+      <BackButton onPress={() => router.back()} />
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: softUI.screenPadding, paddingBottom: 32, gap: 20 }}
         keyboardShouldPersistTaps="handled"
@@ -175,6 +180,16 @@ export default function EditProfileScreen() {
           placeholder="Tu nombre visible"
           maxLength={60}
           error={nameError}
+        />
+
+        <SoftInput
+          label="Portfolio o link"
+          value={website}
+          onChangeText={setWebsite}
+          placeholder="tuportfolio.com o github.com/vos"
+          autoCapitalize="none"
+          keyboardType="url"
+          maxLength={200}
         />
 
         <SoftInput

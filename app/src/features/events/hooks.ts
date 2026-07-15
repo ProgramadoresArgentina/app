@@ -32,14 +32,22 @@ export function useUpcomingEvents(province?: string | null) {
   });
 }
 
+// Sin ends_at, asumimos ~3hs de duración típica para decidir si "sigue en curso".
+const ASSUMED_DURATION_MS = 3 * 3_600_000;
+
 export function useAllEvents(province?: string | null) {
   return useInfiniteQuery({
     queryKey: ['events', 'all', province ?? null],
     queryFn: async ({ pageParam = 0 }): Promise<{ items: Event[]; nextOffset: number | null }> => {
+      const now = new Date().toISOString();
+      const inProgressThreshold = new Date(Date.now() - ASSUMED_DURATION_MS).toISOString();
+
+      // No terminados: con ends_at explícito que no haya pasado, o sin ends_at
+      // pero arrancado dentro de la ventana asumida (incluye futuros y en curso).
       let q = supabase
         .from('events')
         .select('*')
-        .gte('starts_at', new Date().toISOString())
+        .or(`ends_at.gte.${now},and(ends_at.is.null,starts_at.gte.${inProgressThreshold})`)
         .order('starts_at', { ascending: true })
         .range(pageParam, pageParam + PAGE_SIZE - 1);
 
@@ -55,6 +63,65 @@ export function useAllEvents(province?: string | null) {
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset,
     staleTime: 30_000,
+  });
+}
+
+export function useEvent(id: string | undefined) {
+  return useQuery({
+    queryKey: ['events', 'detail', id],
+    enabled: !!id,
+    queryFn: async (): Promise<Event> => {
+      const { data, error } = await supabase
+        .from('events')
+        .select('*')
+        .eq('id', id as string)
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Event;
+    },
+  });
+}
+
+export interface EventSaver {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_key: string | null;
+}
+
+/** Quiénes guardaron cada evento (para el avatar stack + contador). */
+export function useEventSavers(eventIds: string[]) {
+  const key = [...eventIds].sort().join(',');
+  return useQuery({
+    queryKey: ['event_rsvps', 'savers', key],
+    enabled: eventIds.length > 0,
+    queryFn: async (): Promise<Map<string, EventSaver[]>> => {
+      const { data, error } = await supabase
+        .from('event_rsvps')
+        .select('event_id, user:profiles(id, username, display_name, avatar_key)')
+        .in('event_id', eventIds);
+      if (error) throw new Error(error.message);
+      const map = new Map<string, EventSaver[]>();
+      for (const row of (data ?? []) as unknown as { event_id: string; user: EventSaver | null }[]) {
+        if (!row.user) continue;
+        const list = map.get(row.event_id) ?? [];
+        list.push(row.user);
+        map.set(row.event_id, list);
+      }
+      return map;
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useDeleteEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (eventId: string) => {
+      const { error } = await supabase.from('events').delete().eq('id', eventId);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['events'] }),
   });
 }
 
@@ -143,6 +210,7 @@ export function useToggleRsvp() {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['event_rsvps', 'mine'] });
+      void qc.invalidateQueries({ queryKey: ['event_rsvps', 'savers'] });
     },
   });
 }

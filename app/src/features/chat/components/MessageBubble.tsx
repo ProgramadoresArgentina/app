@@ -18,7 +18,8 @@ import { Body, Button, Input } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import { deleteFailed, retryMessage } from '@/lib/sendQueue';
 import { useSession } from '@/stores/session';
-import { fonts, palette, spacing, useTheme } from '@/theme';
+import { useRouter } from 'expo-router';
+import { fonts, palette, softUI, spacing, useTheme } from '@/theme';
 import { provinceColor } from '@/lib/itRoles';
 import type { MessageWithMeta } from '@/lib/types';
 import type { Receipts } from '@/features/chat/useMessages';
@@ -56,18 +57,34 @@ function Ticks({ message, receipts }: { message: MessageWithMeta; receipts?: Rec
   );
 }
 
+/**
+ * Links internos paapp:// → ruta de expo-router. Se navega con router.push
+ * (Linking.openURL con scheme propio no funciona en Expo Go).
+ */
+function appLinkToPath(url: string): string | null {
+  const m = url.match(/^paapp:\/\/(user\/[0-9a-f-]{36}|events|jobs)$/i);
+  return m ? `/${m[1]}` : null;
+}
+
+const APP_LINK_LABEL: [RegExp, string][] = [
+  [/^paapp:\/\/user\//i, 'Ver perfil →'],
+  [/^paapp:\/\/events$/i, 'Ver eventos →'],
+  [/^paapp:\/\/jobs$/i, 'Ver empleos →'],
+];
+
 /** Cuerpo del mensaje con @menciones resaltadas y URLs tapeables. */
 function MessageBody({ body, mine }: { body: string; mine: boolean }) {
   const t = useTheme();
+  const router = useRouter();
 
   const segments = useMemo(() => {
-    const re = /(@[a-z0-9_]{3,24})|(https?:\/\/[^\s<>"']+)/gi;
-    const result: { text: string; type: 'text' | 'mention' | 'url' }[] = [];
+    const re = /(@[a-z0-9_]{3,24})|(https?:\/\/[^\s<>"']+)|(paapp:\/\/[^\s<>"']+)/gi;
+    const result: { text: string; type: 'text' | 'mention' | 'url' | 'applink' }[] = [];
     let last = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(body)) !== null) {
       if (m.index > last) result.push({ text: body.slice(last, m.index), type: 'text' });
-      result.push({ text: m[0], type: m[1] ? 'mention' : 'url' });
+      result.push({ text: m[0], type: m[1] ? 'mention' : m[2] ? 'url' : 'applink' });
       last = m.index + m[0].length;
     }
     if (last < body.length) result.push({ text: body.slice(last), type: 'text' });
@@ -97,6 +114,20 @@ function MessageBody({ body, mine }: { body: string; mine: boolean }) {
               {seg.text}
             </Text>
           );
+        if (seg.type === 'applink') {
+          const path = appLinkToPath(seg.text);
+          if (!path) return seg.text;
+          const label = APP_LINK_LABEL.find(([re]) => re.test(seg.text))?.[1] ?? 'Abrir en la app →';
+          return (
+            <Text
+              key={i}
+              style={{ color: softUI.accent, fontFamily: fonts.bodyMedium }}
+              onPress={() => router.push(path as never)}
+            >
+              {label}
+            </Text>
+          );
+        }
         return seg.text;
       })}
     </Text>

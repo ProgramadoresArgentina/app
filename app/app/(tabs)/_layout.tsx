@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -37,36 +37,17 @@ function ProfileTabIcon({ focused, color, size, profile, avatarUrl }: {
   const initials = (profile?.display_name ?? '?').split(' ').map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
   return (
     <Animated.View style={[style, {
-      width: size + 2, height: size + 2, borderRadius: (size + 2) / 2,
+      width: size, height: size, borderRadius: size / 2,
       overflow: 'hidden',
-      borderWidth: focused ? 2 : 0,
+      borderWidth: focused ? 1.5 : 0,
       borderColor: color,
-      backgroundColor: color,
+      backgroundColor: softUI.bgCardHover,
       alignItems: 'center', justifyContent: 'center',
     }]}>
       {avatarUrl
         ? <Image source={{ uri: avatarUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-        : <Animated.Text style={{ fontFamily: fonts.display, fontSize: 11, color: '#0E1116' }}>{initials}</Animated.Text>}
+        : <Animated.Text style={{ fontFamily: fonts.display, fontSize: 10, color: softUI.textPrimary }}>{initials}</Animated.Text>}
     </Animated.View>
-  );
-}
-
-// Botón del tab "Tú" con separador vertical a la izquierda
-function ProfileTabButton(props: any) {
-  return (
-    <View style={[props.style, styles.profileButtonWrapper]}>
-      <View style={styles.separator} />
-      <Pressable
-        onPress={props.onPress}
-        onLongPress={props.onLongPress}
-        accessibilityRole={props.accessibilityRole}
-        accessibilityState={props.accessibilityState}
-        accessibilityLabel={props.accessibilityLabel}
-        style={styles.profilePressable}
-      >
-        {props.children}
-      </Pressable>
-    </View>
   );
 }
 
@@ -80,15 +61,19 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: true,
+        // Look "tech": etiquetas pixeladas en mayúsculas bajo cada ícono.
         tabBarLabelStyle: {
-          fontFamily: fonts.bodyMedium,
-          fontSize: 10,
+          fontFamily: fonts.pixel,
+          fontSize: 9,
+          textTransform: 'uppercase',
+          letterSpacing: 0.5,
         },
         // Tab bar siempre oscura (paleta softUI), sin importar el tema del sistema.
         tabBarActiveTintColor: softUI.accent,
         tabBarInactiveTintColor: softUI.iconMuted,
         tabBarStyle: {
           backgroundColor: softUI.bgCard,
+          borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: softUI.borderSoft,
         },
       }}
@@ -102,20 +87,33 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="spaces"
+        name="events"
         options={{
-          title: 'Espacios',
+          title: 'Eventos',
           tabBarIcon: ({ focused, color, size }) =>
             <AnimatedIcon name="calendar-outline" nameActive="calendar" focused={focused} color={color} size={size} />,
         }}
       />
-      {/* Jobs — oculto del tab bar, accesible por navegación directa */}
-      <Tabs.Screen name="jobs" options={{ href: null }} />
+      <Tabs.Screen
+        name="conocer"
+        options={{
+          title: 'Conocer',
+          tabBarIcon: ({ focused, color, size }) =>
+            <AnimatedIcon name="people-outline" nameActive="people" focused={focused} color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="jobs"
+        options={{
+          title: 'Empleos',
+          tabBarIcon: ({ focused, color, size }) =>
+            <AnimatedIcon name="briefcase-outline" nameActive="briefcase" focused={focused} color={color} size={size} />,
+        }}
+      />
       <Tabs.Screen
         name="settings"
         options={{
           title: 'Tú',
-          tabBarButton: (props) => <ProfileTabButton {...props} />,
           tabBarIcon: ({ focused, color, size }) =>
             <ProfileTabIcon focused={focused} color={color} size={size} profile={profile} avatarUrl={avatarUrl} />,
         }}
@@ -124,22 +122,3 @@ export default function TabsLayout() {
   );
 }
 
-const styles = StyleSheet.create({
-  profileButtonWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  separator: {
-    width: StyleSheet.hairlineWidth,
-    height: 26,
-    backgroundColor: 'rgba(140,140,140,0.4)',
-    marginRight: 2,
-  },
-  profilePressable: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-  },
-});

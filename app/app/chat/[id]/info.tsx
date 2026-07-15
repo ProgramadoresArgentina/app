@@ -22,6 +22,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 
 import { Body, Button, ErrorBanner, Input, Screen } from '@/components/ui';
+import { BackButton, PageHeader } from '@/components/PageHeader';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { extractUrls } from '@/features/chat/components/LinkPreview';
 import { uploadAvatar } from '@/lib/avatar';
@@ -602,6 +603,10 @@ export default function ConversationInfo() {
   };
 
   const allMembers = membersQuery.data?.pages.flatMap((p) => p.items) ?? [];
+  // En DMs, la info muestra a la otra persona (nombre, foto y acceso a su perfil).
+  const otherMember = !isGroup ? allMembers.find((m) => m.user_id !== userId) : undefined;
+  const headerName = isGroup ? displayTitle : (otherMember?.profile.display_name ?? 'Chat');
+  const headerAvatarKey = isGroup ? conversation?.avatar_key : otherMember?.profile.avatar_key;
 
   const sortedMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -626,15 +631,17 @@ export default function ConversationInfo() {
   ];
 
   return (
-    <Screen>
-      <Stack.Screen options={{ title: isGroup ? 'Info del grupo' : 'Info', headerBackTitle: '' }} />
+    <Screen style={{ paddingTop: 0 }}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <PageHeader />
+      <BackButton onPress={() => router.back()} />
 
       {convError ? <ErrorBanner message="No pudimos cargar." onRetry={() => void refetch()} /> : null}
 
       {/* Header */}
       <View style={{ alignItems: 'center', gap: spacing(2), paddingVertical: spacing(4), paddingHorizontal: spacing(4), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.border }}>
         <Pressable onPress={isGroup && isAdmin ? () => void changeAvatar() : undefined}>
-          <KeyAvatar name={displayTitle} avatarKey={conversation?.avatar_key} size={76} />
+          <KeyAvatar name={headerName} avatarKey={headerAvatarKey} size={76} />
           {isGroup && isAdmin && (
             <View style={{ position: 'absolute', right: 0, bottom: 0, width: 24, height: 24, borderRadius: 12, backgroundColor: t.colors.surfaceHigh, borderWidth: 1, borderColor: t.colors.border, alignItems: 'center', justifyContent: 'center' }}>
               <Ionicons name="camera-outline" size={13} color={t.colors.text} />
@@ -653,11 +660,35 @@ export default function ConversationInfo() {
           </View>
         ) : (
           <Pressable onPress={isGroup && isAdmin ? () => { setMetaTitle(conversation?.title ?? ''); setMetaDesc(conversation?.description ?? ''); setEditingMeta(true); } : undefined} style={{ alignItems: 'center', gap: 2 }}>
-            <Text style={{ fontFamily: fonts.displayMedium, fontSize: 20, color: t.colors.text, textAlign: 'center' }}>{displayTitle}</Text>
+            <Text style={{ fontFamily: fonts.displayMedium, fontSize: 20, color: t.colors.text, textAlign: 'center' }}>{headerName}</Text>
             {isGroup && conversation?.description ? <Body muted style={{ fontSize: 13, textAlign: 'center' }}>{conversation.description}</Body> : null}
             {isGroup && isAdmin ? <Ionicons name="pencil-outline" size={13} color={t.colors.textMuted} style={{ marginTop: 2 }} /> : null}
           </Pressable>
         )}
+
+        {/* DM: acceso al perfil de la persona, debajo de la foto y el nombre */}
+        {!isGroup && otherMember ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Ver perfil de ${headerName}`}
+            onPress={() => router.push(`/user/${otherMember.user_id}`)}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing(1.5),
+              backgroundColor: t.colors.surfaceHigh,
+              borderRadius: 999,
+              paddingHorizontal: spacing(4),
+              paddingVertical: spacing(1.5),
+              opacity: pressed ? 0.7 : 1,
+            })}
+          >
+            <Ionicons name="person-outline" size={14} color={t.colors.primary} />
+            <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: t.colors.primary }}>
+              Ver perfil
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <TabBar tabs={tabs} active={tab} onChange={setTab} />
@@ -781,7 +812,7 @@ export default function ConversationInfo() {
                     const { error } = await supabase.rpc('rotate_invite_code', { p_conversation_id: conversationId });
                     if (error) Alert.alert('Error', error.message); else { invalidate(); Alert.alert('Listo', 'Nuevo link generado.'); }
                   }} />
-                  <ActionRow icon="person-add-outline" label="Agregar miembros" onPress={() => router.push({ pathname: '/new-chat', params: { addTo: conversationId } })} />
+                  <ActionRow icon="person-add-outline" label="Agregar miembros" onPress={() => router.push({ pathname: '/add-members', params: { id: conversationId } })} />
                 </>
               )}
             </Card>

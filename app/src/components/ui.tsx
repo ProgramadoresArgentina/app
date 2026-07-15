@@ -237,6 +237,28 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
   );
 }
 
+/** Banner informativo discreto (p.ej. estado offline). */
+export function InfoBanner({ icon, message }: { icon?: React.ReactNode; message: string }) {
+  const t = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing(2),
+        backgroundColor: t.colors.surfaceLow,
+        paddingHorizontal: spacing(4),
+        paddingVertical: spacing(2),
+      }}
+    >
+      {icon}
+      <Text style={{ fontFamily: fonts.body, fontSize: 13, color: t.colors.textMuted }}>
+        {message}
+      </Text>
+    </View>
+  );
+}
+
 export function Centered({ children }: { children: React.ReactNode }) {
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing(6), gap: spacing(3) }}>{children}</View>;
 }
