@@ -204,12 +204,20 @@ export function useMessages(
     queryFn: ({ pageParam }) => fetchPage(conversationId, pageParam),
     initialPageParam: null as MessageCursor | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
-    // Cache sqlite al instante mientras llega la red.
+    // Cache sqlite al instante mientras llega la red. En una conversación
+    // recién creada (p.ej. primer mensaje enviado desde un perfil) el
+    // cache sqlite todavía está vacío, así que sumamos los pendientes de
+    // la cola de envío: sin esto, la pantalla mostraba "comienzo de la
+    // conversación" un instante antes de que aparezca el mensaje recién
+    // mandado, aunque ya estuviera optimísticamente en la cola.
     placeholderData: () => {
       const cached = getCachedMessages(conversationId, PAGE_SIZE);
-      if (cached.length === 0) return undefined;
+      const pending = getPendingMessages(conversationId);
+      if (cached.length === 0 && pending.length === 0) return undefined;
+      const cachedClientIds = new Set(cached.map((m) => m.client_id).filter(Boolean));
+      const merged = [...pending.filter((p) => !cachedClientIds.has(p.client_id)), ...cached];
       return {
-        pages: [{ items: cached, nextCursor: null }],
+        pages: [{ items: merged, nextCursor: null }],
         pageParams: [null],
       } satisfies MessagesData;
     },

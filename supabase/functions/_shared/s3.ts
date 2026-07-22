@@ -10,8 +10,8 @@ export async function presignPut(key: string, _mime: string, _bytes: number): Pr
   return data.signedUrl;
 }
 
-export async function presignGet(key: string): Promise<string> {
-  const ttl = Number(Deno.env.get("DOWNLOAD_URL_TTL") ?? "300");
+export async function presignGet(key: string, ttlSeconds?: number): Promise<string> {
+  const ttl = ttlSeconds ?? Number(Deno.env.get("DOWNLOAD_URL_TTL") ?? "300");
   const { data, error } = await serviceClient().storage
     .from(BUCKET)
     .createSignedUrl(key, ttl);

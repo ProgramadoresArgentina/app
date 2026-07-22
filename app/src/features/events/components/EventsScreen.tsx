@@ -21,9 +21,10 @@ import Animated, {
 import { Body, Centered, ErrorBanner } from '@/components/ui';
 import { CoinLoader } from '@/components/CoinLoader';
 import { BackButton, HeaderActionButton, PageHeader } from '@/components/PageHeader';
+import { GlobalHeaderActions } from '@/components/GlobalHeaderActions';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { ShareToChatSheet } from '@/features/chat/components/ShareToChatSheet';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, tabAccentColors, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import {
   useAllEvents,
@@ -281,6 +282,68 @@ function SearchScopeBanner({ province }: { province: string | null | undefined }
   );
 }
 
+function localDayKey(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** Fila horizontal de fechas (rectángulo redondeado: día grande + mes abajo). */
+function DateStrip({
+  dates,
+  selectedKey,
+  onSelect,
+}: {
+  dates: Date[];
+  selectedKey: string | null;
+  onSelect: (key: string) => void;
+}) {
+  const t = useTheme();
+  return (
+    <FlatList
+      horizontal
+      data={dates}
+      keyExtractor={(d) => localDayKey(d)}
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: spacing(2.5), paddingVertical: spacing(1) }}
+      renderItem={({ item }) => {
+        const key = localDayKey(item);
+        const active = key === selectedKey;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={format(item, "d 'de' MMMM", { locale: es })}
+            accessibilityState={{ selected: active }}
+            onPress={() => onSelect(key)}
+            style={({ pressed }) => ({
+              width: 54,
+              paddingVertical: spacing(2.5),
+              borderRadius: 16,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: active ? softUI.accent : t.colors.surface,
+              borderWidth: 1,
+              borderColor: active ? 'transparent' : softUI.borderSoft,
+              opacity: pressed ? 0.85 : 1,
+            })}
+          >
+            <Text style={{ fontFamily: fonts.display, fontSize: 18, lineHeight: 21, color: active ? softUI.bgMain : t.colors.text }}>
+              {format(item, 'd')}
+            </Text>
+            <Text style={{
+              fontFamily: fonts.pixel,
+              fontSize: 9,
+              letterSpacing: 0.5,
+              textTransform: 'uppercase',
+              color: active ? softUI.bgMain : t.colors.textMuted,
+            }}>
+              {format(item, 'MMM', { locale: es })}
+            </Text>
+          </Pressable>
+        );
+      }}
+    />
+  );
+}
+
 /** Cuerpo del mensaje al compartir un evento en un chat. */
 function eventShareBody(event: Event): string {
   const starts = new Date(event.starts_at);
@@ -292,7 +355,7 @@ function eventShareBody(event: Event): string {
       : `📍 ${[event.province, event.location].filter(Boolean).join(' · ') || 'Presencial'}`,
   ];
   if (event.link) lines.push(event.link);
-  lines.push('paapp://events');
+  lines.push(`paapp://events/${event.id}`);
   return lines.join('\n');
 }
 
@@ -475,6 +538,28 @@ export function EventsScreen({ onBack }: { onBack?: () => void }) {
     [rsvpsQuery.data]
   );
 
+  // Tira de fechas: calendario contiguo desde hoy-2 hasta hoy+60. Al arrancar
+  // sin scrollear ya se ven los 2 días pasados + hoy (queda ~centrado entre
+  // los que siguen); deslizar a la derecha destapa los próximos días.
+  const todayKey = useMemo(() => localDayKey(new Date()), []);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+
+  const dateStripDates = useMemo(() => {
+    const today = new Date();
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 2);
+    const days: Date[] = [];
+    for (let i = 0; i < 2 + 1 + 60; i++) {
+      days.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+    }
+    return days;
+  }, []);
+
+  const filteredUpcoming = useMemo(
+    () => upcoming.filter((e) => localDayKey(new Date(e.starts_at)) === selectedDateKey),
+    [upcoming, selectedDateKey]
+  );
+  const viewingToday = selectedDateKey === todayKey;
+
   const confirmDelete = (event: Event) => {
     Alert.alert(
       'Eliminar evento',
@@ -490,15 +575,19 @@ export function EventsScreen({ onBack }: { onBack?: () => void }) {
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <PageHeader
         title="Eventos"
+        accentColor={tabAccentColors.events}
         rightActions={
-          <HeaderActionButton
-            icon="add"
-            iconSize={18}
-            variant="accent"
-            label="Crear"
-            accessibilityLabel="Crear evento"
-            onPress={() => router.push('/events/new')}
-          />
+          <>
+            <HeaderActionButton
+              icon="add"
+              iconSize={18}
+              variant="accent"
+              label="Crear"
+              accessibilityLabel="Crear evento"
+              onPress={() => router.push('/events/new')}
+            />
+            <GlobalHeaderActions />
+          </>
         }
       />
       {onBack ? <BackButton onPress={onBack} /> : null}
@@ -511,13 +600,14 @@ export function EventsScreen({ onBack }: { onBack?: () => void }) {
       ) : null}
 
       <FlatList
-        data={upcoming}
+        data={filteredUpcoming}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ padding: spacing(4), paddingTop: spacing(4), gap: spacing(3), paddingBottom: spacing(10) }}
         ListHeaderComponent={
           <View style={{ gap: spacing(3), marginBottom: spacing(1) }}>
+            <DateStrip dates={dateStripDates} selectedKey={selectedDateKey} onSelect={setSelectedDateKey} />
             <SearchScopeBanner province={isFiltered ? province : null} />
-            {inProgress.length > 0 ? (
+            {viewingToday && inProgress.length > 0 ? (
               <View style={{ gap: spacing(2) }}>
                 <Text style={{
                   fontFamily: fonts.pixel,
@@ -574,7 +664,17 @@ export function EventsScreen({ onBack }: { onBack?: () => void }) {
                   : '¡Sé el primero en crear un evento para la comunidad! Tocá el + de arriba.'}
               </Body>
             </Centered>
-          ) : null
+          ) : (
+            <Centered>
+              <Ionicons name="calendar-outline" size={44} color={t.colors.textMuted} />
+              <Text style={{ fontFamily: fonts.display, fontSize: 18, color: t.colors.text }}>
+                {viewingToday ? 'Sin eventos hoy' : 'Sin eventos ese día'}
+              </Text>
+              <Body muted style={{ textAlign: 'center' }}>
+                Elegí otra fecha arriba para ver más eventos.
+              </Body>
+            </Centered>
+          )
         }
         onEndReached={() => {
           if (events.hasNextPage && !events.isFetchingNextPage) {

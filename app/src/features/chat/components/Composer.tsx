@@ -17,6 +17,7 @@ import { sendMediaMessage, sendTextMessage, upsertMessageInQueryCache } from '@/
 import { supabase } from '@/lib/supabase';
 import { fonts, spacing, useTheme } from '@/theme';
 import type { MessageWithMeta, Profile } from '@/lib/types';
+import { StickerTray } from './StickerTray';
 import { VoiceRecorder } from './VoiceRecorder';
 
 type MentionCandidate = Pick<Profile, 'id' | 'username' | 'display_name'>;
@@ -173,6 +174,7 @@ export function Composer({
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [text, setText] = useState('');
   const [attachOpen, setAttachOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingAsset, setPendingAsset] = useState<PendingAsset | null>(null);
@@ -456,6 +458,26 @@ export function Composer({
           <Ionicons name="add" size={22} color="rgba(255,255,255,0.75)" />
         </Pressable>
 
+        {/* Stickers — tray personal, sin texto/adjunto pendiente */}
+        {!pendingAsset ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stickers"
+            onPress={() => setStickerOpen(true)}
+            hitSlop={8}
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 21,
+              backgroundColor: 'rgba(255,255,255,0.10)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Ionicons name="happy-outline" size={22} color="rgba(255,255,255,0.75)" />
+          </Pressable>
+        ) : null}
+
         <TextInput
           ref={inputRef}
           accessibilityLabel="Escribí un mensaje"
@@ -547,6 +569,14 @@ export function Composer({
           </Pressable>
         </Pressable>
       </Modal>
+
+      <StickerTray
+        visible={stickerOpen}
+        onClose={() => setStickerOpen(false)}
+        conversationId={conversationId}
+        replyToId={replyTo?.id}
+        onSent={onCancelReply}
+      />
     </View>
   );
 }

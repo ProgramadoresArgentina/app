@@ -225,3 +225,27 @@ export function useChats(): UseQueryResult<ChatListItem[], Error> {
 
   return query;
 }
+
+/** Membership propio en una conversación (para saber si está silenciada). */
+export function useMyMembership(conversationId: string) {
+  const userId = useSession((s) => s.session?.user.id);
+  return useQuery({
+    queryKey: ['my_membership', conversationId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('conversation_members')
+        .select('muted_until,notif_level')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', userId ?? '')
+        .single();
+      if (error) return null;
+      return data as Pick<MembershipRow, 'muted_until' | 'notif_level'>;
+    },
+    enabled: !!userId,
+  });
+}
+
+/** true si la conversación está silenciada por el usuario actual. */
+export function isMembershipMuted(membership: { muted_until: string | null } | null | undefined): boolean {
+  return !!membership?.muted_until && new Date(membership.muted_until) > new Date();
+}

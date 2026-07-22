@@ -5,7 +5,7 @@
 
 export type ConversationType = 'dm' | 'group' | 'channel' | 'topic_space';
 export type MemberRole = 'owner' | 'admin' | 'moderator' | 'member';
-export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'file' | 'system';
+export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'file' | 'system' | 'sticker';
 export type NotifLevel = 'all' | 'mentions' | 'none';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 export type JobModality = 'remote' | 'hybrid' | 'onsite';
@@ -24,6 +24,7 @@ export interface Profile {
   is_global_admin: boolean;
   show_presence: boolean;
   push_preview: boolean;
+  job_skill_ids: number[];
   last_seen_at: string | null;
   created_at: string;
 }
@@ -42,6 +43,7 @@ export interface Conversation {
   topic: string | null;
   invite_code: string | null;
   pinned_message_id: string | null;
+  pinned_message_expires_at: string | null;
   last_message_at: string;
   created_at: string;
 }

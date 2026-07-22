@@ -25,6 +25,8 @@ export interface OutboxAttachment {
   durationMs?: number;
   originalName?: string;
   waveform?: number[];
+  /** Stickers: storage_key ya subido al tray personal — no re-subir el archivo. */
+  reuseStorageKey?: string;
 }
 
 export type OutboxStatus = 'pending' | 'sending' | 'failed';

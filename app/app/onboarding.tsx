@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Avatar, Body, Button, Input, Screen, Tag, Title } from '@/components/ui';
+import { BenefitsIntro } from '@/components/BenefitsIntro';
 import { uploadAvatar } from '@/lib/avatar';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
@@ -25,6 +26,7 @@ export default function Onboarding() {
   const session = useSession((s) => s.session);
   const setProfile = useSession((s) => s.setProfile);
 
+  const [showIntro, setShowIntro] = useState(true);
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [role, setRole] = useState<string | null>(null);
@@ -102,6 +104,14 @@ export default function Onboarding() {
       setSaving(false);
     }
   };
+
+  if (showIntro) {
+    return (
+      <Screen>
+        <BenefitsIntro onDone={() => setShowIntro(false)} doneLabel="Empezar" />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

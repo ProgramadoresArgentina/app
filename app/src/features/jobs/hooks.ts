@@ -13,6 +13,28 @@ export interface JobPost {
   created_at: string;
 }
 
+export interface JobSkill {
+  id: number;
+  name: string;
+}
+
+const SKILLS_API_URL = 'https://programadoresargentina.com/api/skills';
+
+/** Catálogo de skills (API pública de programadoresargentina.com). Cambia poco. */
+export function useJobSkillsCatalog() {
+  return useQuery({
+    queryKey: ['job_skills_catalog'],
+    queryFn: async (): Promise<JobSkill[]> => {
+      const res = await fetch(SKILLS_API_URL);
+      if (!res.ok) throw new Error(`No pudimos cargar las skills (HTTP ${res.status})`);
+      const body = (await res.json()) as JobSkill[];
+      return [...body].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    },
+    staleTime: 24 * 60 * 60_000,
+    gcTime: 24 * 60 * 60_000,
+  });
+}
+
 const PAGE_SIZE = 20;
 
 export function useJobPosts() {

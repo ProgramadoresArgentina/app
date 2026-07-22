@@ -12,11 +12,12 @@ import { Body, Centered } from '@/components/ui';
 import { CoinLoader } from '@/components/CoinLoader';
 import { PixelTag } from '@/components/Badge';
 import { PageHeader } from '@/components/PageHeader';
+import { GlobalHeaderActions } from '@/components/GlobalHeaderActions';
 import { UserRow } from '@/features/community/components/UserRow';
 import { useCommunityUsers, type CommunityUser } from '@/features/community/useCommunityUsers';
 import { ARGENTINA_PROVINCES, IT_ROLES } from '@/lib/itRoles';
 import { useSession } from '@/stores/session';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, tabAccentColors, useTheme } from '@/theme';
 
 const NO_ROLE = 'Sin rol';
 const ROLE_ORDER = [...IT_ROLES, NO_ROLE];
@@ -135,7 +136,7 @@ export default function ConocerScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-      <PageHeader title="Conocer" />
+      <PageHeader title="Conocer" accentColor={tabAccentColors.conocer} rightActions={<GlobalHeaderActions />} />
 
       <SectionList
         sections={sections}

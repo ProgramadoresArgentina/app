@@ -185,12 +185,15 @@ export function PageHeader({
   title,
   rightActions,
   titleColor,
+  accentColor,
 }: {
-  /** Título del marquee lima. Si se omite, no se muestra la franja. */
+  /** Título del marquee. Si se omite, no se muestra la franja. */
   title?: string;
   rightActions?: React.ReactNode;
-  /** Color del texto del título. Default: oscuro (sobre la franja lima). */
+  /** Color del texto del título. Default: oscuro (sobre la franja de acento). */
   titleColor?: string;
+  /** Color de fondo de la franja del título. Default: lima (softUI.accent). */
+  accentColor?: string;
 }) {
   const insets = useSafeAreaInsets();
 
@@ -246,7 +249,7 @@ export function PageHeader({
 
       {/* Franja del título: bloque lima full-width con marquee pixelado, sin margen abajo. */}
       {title ? (
-        <View style={{ backgroundColor: softUI.accent, paddingVertical: spacing(1.5) }}>
+        <View style={{ backgroundColor: accentColor ?? softUI.accent, paddingVertical: spacing(1.5) }}>
           <TitleMarquee text={title} color={titleColor ?? softUI.bgMain} />
         </View>
       ) : null}

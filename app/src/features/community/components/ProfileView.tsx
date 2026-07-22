@@ -1,20 +1,17 @@
 /**
  * Vista de perfil tipo portfolio (compartida): avatar, nombre,
  * rol - provincia (o "Sin rol"), tags tech (open to work / admin), bio y
- * metadatos, sobre un degradé lima sutil de fondo. Se usa en el perfil
- * público (/user/[id]) y en el tab "Tú" (perfil propio, que agrega sus
- * acciones como children).
+ * metadatos. Se usa en el perfil público (/user/[id]) y en el tab "Tú"
+ * (perfil propio, que agrega sus acciones como children).
  */
 import React from 'react';
-import { Dimensions, Linking, Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { formatDistanceToNow, format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
 import { Avatar, Body } from '@/components/ui';
 import { PixelTag } from '@/components/Badge';
-import { SoftCard } from '@/components/SoftUI';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { fonts, softUI } from '@/theme';
 import type { Profile } from '@/lib/types';
@@ -52,8 +49,6 @@ function WebsiteLink({ website }: { website: string }) {
   );
 }
 
-const SCREEN_H = Dimensions.get('window').height;
-
 export function ProfileView({
   profile,
   avatarUrl,
@@ -65,15 +60,7 @@ export function ProfileView({
   children?: React.ReactNode;
 }) {
   return (
-    <View style={{ position: 'relative' }}>
-      <LinearGradient
-        pointerEvents="none"
-        colors={[`${softUI.accent}1F`, 'transparent']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: SCREEN_H * 0.5 }}
-      />
-      <View style={{ gap: 20 }}>
+    <View style={{ gap: 20 }}>
       {/* Cabecera portfolio */}
       <View style={{ alignItems: 'center', gap: 10 }}>
         <Avatar name={profile.display_name} uri={avatarUrl} size={104} />
@@ -97,19 +84,15 @@ export function ProfileView({
         ) : null}
       </View>
 
-      {/* Racha de actividad en chats (oculto si el usuario ocultó su presencia) */}
-      {profile.show_presence !== false ? <ActivityHeatmap userId={profile.id} /> : null}
-
       {/* Bio */}
       {profile.bio ? (
-        <SoftCard>
-          <View style={{ padding: 14 }}>
-            <Body style={{ color: softUI.textPrimary, lineHeight: 21, fontSize: 14.5 }}>
-              {profile.bio}
-            </Body>
-          </View>
-        </SoftCard>
+        <Body style={{ color: softUI.textPrimary, lineHeight: 21, fontSize: 14.5, textAlign: 'center' }}>
+          {profile.bio}
+        </Body>
       ) : null}
+
+      {/* Racha de actividad en chats (oculto si el usuario ocultó su presencia) */}
+      {profile.show_presence !== false ? <ActivityHeatmap userId={profile.id} /> : null}
 
       {/* Metadatos */}
       <View style={{ alignItems: 'center', gap: 2 }}>
@@ -126,7 +109,6 @@ export function ProfileView({
       </View>
 
       {children}
-      </View>
     </View>
   );
 }

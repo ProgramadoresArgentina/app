@@ -1,10 +1,10 @@
 /**
- * Fila de la lista de chats: layout compacto para DMs y card con imagen
- * full-width para grupos. Incluye swipe actions (silenciar / salir-eliminar)
- * y el tick de estado del último mensaje propio.
+ * Fila de la lista de chats: un único formato de fila compacta para DMs y
+ * grupos (mismo layout, solo cambia el avatar). Incluye swipe actions
+ * (silenciar / salir-eliminar) y el tick de estado del último mensaje propio.
  */
 import React, { useEffect, useRef } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   Easing,
@@ -14,8 +14,6 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -34,18 +32,18 @@ import {
 import { getOutbox } from '@/lib/db';
 import { formatChatTime } from '@/lib/chatTime';
 import { supabase } from '@/lib/supabase';
-import { useMediaUrl } from '@/lib/media';
 import { fonts, palette, softUI, spacing, useTheme } from '@/theme';
 import type { ChatListItem } from '@/lib/types';
 
-const AVATAR_SIZE = 52;
+export const AVATAR_SIZE = 52;
 
 /**
- * Avatar de un DM: presencia en lima (con glow) y un flash "RGB split"
- * (glitch tech) cuando llega un mensaje nuevo — sube el conteo de no leídos.
- * El shared value viene de ChatRow para sincronizar el mismo flash con el nombre.
+ * Avatar de la fila (DM o grupo): un flash "RGB split" (glitch tech) cuando
+ * llega un mensaje nuevo — sube el conteo de no leídos — y, solo en DMs,
+ * el punto de presencia en línea. El shared value viene de ChatRow para
+ * sincronizar el mismo flash con el nombre.
  */
-function DmAvatar({
+function RowAvatar({
   title,
   avatarKey,
   online,
@@ -165,7 +163,7 @@ function MessageStatusIcon({ item, userId }: { item: ChatListItem; userId: strin
   if (item.conversation.type === 'dm' && item.other_member_last_read_at) {
     const isRead = new Date(item.other_member_last_read_at) >= new Date(m.created_at);
     if (isRead) {
-      return <Ionicons name="checkmark-done" size={17} color={t.colors.tickRead} />;
+      return <Ionicons name="checkmark-done" size={17} color={softUI.accent} />;
     }
   }
   return <Ionicons name="checkmark" size={17} color={t.colors.textMuted} />;
@@ -227,7 +225,6 @@ export function ChatRow({
   const isGroup = isGroupChat(item);
   const title = chatTitle(item);
   const avatarKey = isDm ? item.other_member?.avatar_key : item.conversation.avatar_key;
-  const { url: groupImageUrl } = useMediaUrl(isGroup ? avatarKey : null);
   const isMuted = isMutedChat(item);
   const isPinned = isPinnedChat(item);
   const selectable = selectMode && isDm;
@@ -339,48 +336,8 @@ export function ChatRow({
         onLongPress={() => { didLongPress.current = true; if (!selectMode) onLongPress(); }}
         delayLongPress={350}
       >
-        {({ pressed }) => isGroup ? (
-          /* ── Card de grupo — imagen full-width ── */
-          <View style={{ opacity: pressed ? 0.85 : 1 }}>
-            <View style={{
-              marginHorizontal: spacing(4),
-              marginVertical: spacing(1),
-              borderRadius: 14,
-              overflow: 'hidden',
-              height: 110,
-              backgroundColor: t.colors.surface,
-            }}>
-              {groupImageUrl ? (
-                <Image source={{ uri: groupImageUrl }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="center" />
-              ) : (
-                <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', backgroundColor: t.colors.surfaceHigh }]}>
-                  <Text style={{ fontFamily: fonts.display, fontSize: 32, color: t.colors.textMuted }}>
-                    {title.slice(0, 2).toUpperCase()}
-                  </Text>
-                </View>
-              )}
-              <LinearGradient colors={['transparent', 'rgba(0,0,0,0.72)']} style={StyleSheet.absoluteFill} />
-              <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, padding: spacing(3), flexDirection: 'row', alignItems: 'flex-end' }}>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1), marginBottom: 2 }}>
-                    {isPinned ? <Ionicons name="pin" size={11} color="rgba(255,255,255,0.7)" /> : null}
-                    <Text numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 15, color: '#fff', flex: 1 }}>{title}</Text>
-                    {isMuted ? <Ionicons name="notifications-off-outline" size={13} color="rgba(255,255,255,0.6)" /> : null}
-                    <Text style={{ fontFamily: fonts.body, fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>{when}</Text>
-                  </View>
-                  <Text numberOfLines={1} style={{ fontFamily: fonts.body, fontSize: 13, color: 'rgba(255,255,255,0.65)' }}>
-                    {typingNames.length > 0 ? `${typingNames[0]} está escribiendo…` : previewText}
-                  </Text>
-                </View>
-                <View style={{ flexDirection: 'row', gap: spacing(1), marginLeft: spacing(2) }}>
-                  {item.membership.mentioned && !isMuted ? <MentionBadge size={20} /> : null}
-                  <CountBadge count={item.membership.unread_count} muted={isMuted} size={20} />
-                </View>
-              </View>
-            </View>
-          </View>
-        ) : (
-          /* ── Fila de DM — layout compacto, acentos tech en lima ── */
+        {({ pressed }) => (
+          /* ── Fila unificada (DM y grupo comparten el mismo formato) ── */
           <View style={{
             position: 'relative',
             flexDirection: 'row',
@@ -402,13 +359,13 @@ export function ChatRow({
               }} />
             ) : null}
             {selectable ? (
-              <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={selected ? t.colors.primary : t.colors.textMuted} />
+              <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={selected ? softUI.accent : t.colors.textMuted} />
             ) : null}
-            <DmAvatar
+            <RowAvatar
               title={title}
               avatarKey={avatarKey}
-              online={online}
-              showPresence={!!item.other_member?.show_presence}
+              online={isDm && online}
+              showPresence={isDm && !!item.other_member?.show_presence}
               glitch={glitch}
             />
             <View style={{ flex: 1, gap: 2 }}>
@@ -430,7 +387,7 @@ export function ChatRow({
                   <MessageStatusIcon item={item} userId={userId} />
                 )}
                 {typingNames.length > 0 ? (
-                  <Body numberOfLines={1} style={{ flex: 1, fontSize: 14, fontStyle: 'italic', color: t.colors.primary }}>
+                  <Body numberOfLines={1} style={{ flex: 1, fontSize: 14, fontStyle: 'italic', color: softUI.accent }}>
                     {typingNames.length === 1 ? `${typingNames[0]} está escribiendo…` : typingNames.length === 2 ? `${typingNames[0]} y ${typingNames[1]} están escribiendo…` : 'Varios están escribiendo…'}
                   </Body>
                 ) : (
@@ -457,14 +414,6 @@ export function ChatRow({
                 <CountBadge count={item.membership.unread_count} muted={isMuted} />
               </View>
             </View>
-            {!selectMode ? (
-              <Ionicons
-                name="arrow-forward-circle"
-                size={20}
-                color={softUI.accent}
-                style={{ opacity: hasUnread ? 1 : 0.3, marginLeft: spacing(0.5) }}
-              />
-            ) : null}
           </View>
         )}
       </Pressable>

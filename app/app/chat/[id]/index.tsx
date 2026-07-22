@@ -12,11 +12,21 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { format, formatDistanceToNowStrict } from 'date-fns';
 import { es } from 'date-fns/locale';
 
 import { Body, Centered, ErrorBanner } from '@/components/ui';
@@ -26,14 +36,14 @@ import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { MessageBubble } from '@/features/chat/components/MessageBubble';
 import { TypingIndicator } from '@/features/chat/components/TypingIndicator';
 import { usePresence, useTyping } from '@/features/chat/presence';
-import { useChats } from '@/features/chat/useChats';
+import { isMembershipMuted, useChats } from '@/features/chat/useChats';
 import { useMessages, useReceipts } from '@/features/chat/useMessages';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { setActiveConversationId } from '@/lib/push';
 import { sendTextMessage } from '@/lib/sendQueue';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
 import type { ChatListItem, Conversation, ConversationMember, MessageWithMeta, Profile } from '@/lib/types';
 
 interface MemberWithProfile extends ConversationMember {
@@ -76,6 +86,55 @@ function UnreadDivider({ count }: { count: number }) {
         {count} mensaje{count !== 1 ? 's' : ''} nuevo{count !== 1 ? 's' : ''}
       </Text>
       <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: t.colors.primary }} />
+    </View>
+  );
+}
+
+/**
+ * Texto del mensaje fijado: si no entra en una línea, se desliza de a poco
+ * (pausa al inicio → scroll al final → pausa → vuelve) para poder leerlo
+ * completo sin cortar con "…". Si entra, queda quieto.
+ */
+function PinnedBannerText({ text, color }: { text: string; color: string }) {
+  const [containerW, setContainerW] = useState(0);
+  const [textW, setTextW] = useState(0);
+  const offset = useSharedValue(0);
+  const overflow = Math.max(0, textW - containerW);
+
+  useEffect(() => {
+    if (overflow <= 0) {
+      offset.value = 0;
+      return;
+    }
+    const duration = Math.max(1200, overflow * 22);
+    offset.value = 0;
+    offset.value = withRepeat(
+      withSequence(
+        withDelay(1100, withTiming(-overflow, { duration, easing: Easing.inOut(Easing.ease) })),
+        withDelay(1100, withTiming(0, { duration, easing: Easing.inOut(Easing.ease) }))
+      ),
+      -1,
+      false
+    );
+    return () => cancelAnimation(offset);
+  }, [overflow, offset]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: offset.value }],
+  }));
+
+  return (
+    <View
+      style={{ overflow: 'hidden', alignItems: 'flex-start' }}
+      onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
+    >
+      <Animated.Text
+        onLayout={(e) => setTextW(e.nativeEvent.layout.width)}
+        numberOfLines={1}
+        style={[{ fontFamily: fonts.body, fontSize: 13, color }, animatedStyle]}
+      >
+        {text}
+      </Animated.Text>
     </View>
   );
 }
@@ -252,10 +311,16 @@ export default function ChatRoom() {
     myProfile?.is_global_admin ||
     (myMembership && ['owner', 'admin'].includes(myMembership.role)) ||
     false;
+  const isMuted = isMembershipMuted(myMembership ?? null);
 
-  // El pin efectivo: primero el valor local optimista, luego el del server
+  // El pin efectivo: primero el valor local optimista, luego el del server.
+  // Si ya venció (pinned_message_expires_at pasado), lo tratamos como
+  // desfijado del lado del cliente sin esperar al cron de limpieza.
+  const pinExpired =
+    !!conversation?.pinned_message_expires_at &&
+    new Date(conversation.pinned_message_expires_at) <= new Date();
   const pinnedMessageId =
-    localPinnedId !== undefined ? localPinnedId : (conversation?.pinned_message_id ?? null);
+    localPinnedId !== undefined ? localPinnedId : (pinExpired ? null : conversation?.pinned_message_id ?? null);
 
   const pinnedMessage = useMemo(
     () => (pinnedMessageId ? messages.find((m) => m.id === pinnedMessageId) ?? null : null),
@@ -263,11 +328,12 @@ export default function ChatRoom() {
   );
 
   const handlePin = useCallback(
-    async (messageId: string | null) => {
+    async (messageId: string | null, expiresAt?: string | null) => {
       setLocalPinnedId(messageId); // optimista
       const { error } = await supabase.rpc('pin_message', {
         p_conversation_id: conversationId,
         p_message_id: messageId,
+        p_expires_at: messageId ? expiresAt ?? null : null,
       });
       if (error) {
         setLocalPinnedId(undefined); // revert
@@ -433,7 +499,7 @@ export default function ChatRoom() {
               setEditing(m);
             }}
             onForward={setForwarding}
-            onPin={(mid) => void handlePin(mid)}
+            onPin={(mid, expiresAt) => void handlePin(mid, expiresAt)}
             onPressReply={(mid) => void scrollToMessage(mid)}
             onPressSender={isGroup ? handleOpenProfile : undefined}
           />
@@ -450,7 +516,7 @@ export default function ChatRoom() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
     <LinearGradient
       colors={['#10132A', '#0D1020', '#131828']}
@@ -519,9 +585,14 @@ export default function ChatRoom() {
             </View>
 
             <View style={{ flex: 1, justifyContent: 'center' }}>
-              <Text numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 15, color: '#fff' }}>
-                {title}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Text numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 15, color: '#fff', flexShrink: 1 }}>
+                  {title}
+                </Text>
+                {isMuted ? (
+                  <Ionicons name="notifications-off-outline" size={14} color="rgba(255,255,255,0.5)" />
+                ) : null}
+              </View>
               {subtitle ? (
                 <Text numberOfLines={1} style={{ fontFamily: fonts.body, fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>
                   {subtitle}
@@ -536,7 +607,7 @@ export default function ChatRoom() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: conversation.is_public ? 'rgba(76,175,80,0.15)' : 'rgba(117,170,219,0.15)', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: conversation.is_public ? '#4CAF50' : '#75AADB' }} />
                 <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: conversation.is_public ? '#4CAF50' : '#75AADB' }}>
-                  {conversation.is_public ? 'Global' : 'Privado'}
+                  {conversation.is_public ? 'Público' : 'Privado'}
                 </Text>
               </View>
               <Text style={{ fontFamily: fonts.body, fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
@@ -549,7 +620,8 @@ export default function ChatRoom() {
         </View>
       </View>
 
-      {/* Banner de mensaje fijado */}
+      {/* Banner de mensaje fijado — siempre arriba de la lista; el texto
+          se desliza solo si no entra completo en una línea. */}
       {pinnedMessage ? (
         <Pressable
           onPress={() => void scrollToMessage(pinnedMessage.id)}
@@ -559,19 +631,29 @@ export default function ChatRoom() {
             backgroundColor: t.colors.surface,
             borderBottomWidth: StyleSheet.hairlineWidth,
             borderBottomColor: t.colors.border,
+            borderLeftWidth: 3,
+            borderLeftColor: softUI.accent,
             paddingHorizontal: spacing(4),
             paddingVertical: spacing(2),
             gap: spacing(2),
           }}
         >
-          <Ionicons name="pin" size={16} color={t.colors.primary} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: t.colors.primary }}>
-              Mensaje fijado
-            </Text>
-            <Text numberOfLines={1} style={{ fontFamily: fonts.body, fontSize: 13, color: t.colors.textMuted }}>
-              {pinnedMessage.deleted_at ? 'Mensaje eliminado' : (pinnedMessage.body ?? '📎 Adjunto')}
-            </Text>
+          <Ionicons name="pin" size={16} color={softUI.accent} />
+          <View style={{ flex: 1, gap: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: softUI.accent }}>
+                Mensaje fijado
+              </Text>
+              {conversation?.pinned_message_expires_at ? (
+                <Text style={{ fontFamily: fonts.body, fontSize: 10.5, color: t.colors.textMuted }}>
+                  · vence {formatDistanceToNowStrict(new Date(conversation.pinned_message_expires_at), { locale: es, addSuffix: true })}
+                </Text>
+              ) : null}
+            </View>
+            <PinnedBannerText
+              text={pinnedMessage.deleted_at ? 'Mensaje eliminado' : (pinnedMessage.body ?? '📎 Adjunto')}
+              color={t.colors.textMuted}
+            />
           </View>
           {canModerate ? (
             <Pressable

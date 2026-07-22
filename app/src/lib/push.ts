@@ -34,6 +34,11 @@ export async function registerForPushNotifications(): Promise<void> {
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#75AADB',
       });
+      await Notifications.setNotificationChannelAsync('posts', {
+        name: 'Posts',
+        importance: Notifications.AndroidImportance.HIGH,
+        lightColor: '#75AADB',
+      });
     }
 
     const { status: existing } = await Notifications.getPermissionsAsync();
@@ -120,23 +125,45 @@ export function setupNotificationHandlers(router: Router): () => void {
       if (!url) return;
       const match = url.match(/^paapp:\/\/chat\/([0-9a-f-]{36})$/i);
       if (match && match[1]) {
+        // Reset a la lista de chats primero: en cold start (app recién
+        // abierta por la notificación) no hay stack todavía, y si solo
+        // hacemos replace/push del chat, "volver" no tiene a dónde ir
+        // (o tira error). Así el stack queda chats → chat/{id}, siempre.
+        router.replace('/(tabs)/chats');
         router.push({ pathname: '/chat/[id]', params: { id: match[1] } });
         return;
       }
+      const postMatch = url.match(/^paapp:\/\/post\/([0-9a-f-]{36})$/i);
+      if (postMatch && postMatch[1]) {
+        router.replace('/(tabs)/posts');
+        router.push({ pathname: '/post/[id]', params: { id: postMatch[1] } });
+        return;
+      }
       // Recordatorios de eventos y avisos de empleos
-      if (/^paapp:\/\/events$/i.test(url)) router.push('/events');
-      else if (/^paapp:\/\/jobs$/i.test(url)) router.push('/(tabs)/jobs');
+      if (/^paapp:\/\/events$/i.test(url)) router.replace('/events');
+      else if (/^paapp:\/\/jobs$/i.test(url)) router.replace('/(tabs)/jobs');
     };
 
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+    // Tanto el listener como getLastNotificationResponseAsync() pueden
+    // disparar para el MISMO tap en cold start (gotcha documentado de
+    // expo-notifications) — sin este guard, se navega dos veces y el
+    // gesto de "volver" te deja en otra instancia del mismo chat en vez
+    // de en la lista.
+    let lastHandledId: string | null = null;
+    const navigateOnce = (response: Notifications.NotificationResponse) => {
+      const id = response.notification.request.identifier;
+      if (id && id === lastHandledId) return;
+      lastHandledId = id;
       navigate(response.notification.request.content.data as Record<string, unknown>);
-    });
+    };
+
+    const sub = Notifications.addNotificationResponseReceivedListener(navigateOnce);
 
     // Notificación que abrió la app desde cero (cold start).
     Notifications.getLastNotificationResponseAsync()
       .then((response) => {
         if (response) {
-          navigate(response.notification.request.content.data as Record<string, unknown>);
+          navigateOnce(response);
         }
       })
       .catch(() => undefined);

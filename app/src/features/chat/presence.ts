@@ -24,7 +24,18 @@ export function usePresence(scope: string | 'global'): Set<string> {
 
   useEffect(() => {
     if (!userId) return;
-    const channel = supabase.channel(`presence:${scope}`, {
+    const topic = `presence:${scope}`;
+    // Defensivo: un remount rápido (deep link desde notificación en cold
+    // start, doble navegación) puede disparar este efecto de nuevo antes de
+    // que el removeChannel async del montaje anterior termine, y el cliente
+    // de realtime tira error al intentar resuscribir el mismo topic. Si
+    // queda un canal viejo con este topic, lo sacamos primero.
+    for (const stale of supabase.getChannels()) {
+      if (stale.topic === topic || stale.topic === `realtime:${topic}`) {
+        void supabase.removeChannel(stale);
+      }
+    }
+    const channel = supabase.channel(topic, {
       config: { presence: { key: userId } },
     });
 

@@ -13,9 +13,8 @@ import { useMediaUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
 import { fonts, spacing, useTheme } from '@/theme';
-import { sendTextMessage } from '@/lib/sendQueue';
+import { ensureChatAtTop, sendTextMessage } from '@/lib/sendQueue';
 import { usePublicProfile } from '@/features/community/hooks';
-import { queryClient, queryKeys } from '@/lib/queryClient';
 
 export default function PendingDmScreen() {
   const { userId } = useLocalSearchParams<{ userId: string }>();
@@ -55,14 +54,60 @@ export default function PendingDmScreen() {
 
   const send = async () => {
     const body = text.trim();
-    if (!body || sending || !userId) return;
+    if (!body || sending || !userId || !myId) return;
     setSending(true);
     try {
       const { data, error } = await supabase.rpc('create_dm', { p_other_user: userId });
       if (error) throw error;
       const convId = data as string;
+
+      // El chat todavía no está en el cache de la lista (recién se creó), así
+      // que lo insertamos al tope ya mismo con lo que tenemos a mano — si
+      // esperáramos el refetch por realtime, hay una carrera donde puede
+      // tardar en aparecer arriba o no aparecer hasta volver a la lista.
+      if (profile.data) {
+        const now = new Date().toISOString();
+        ensureChatAtTop({
+          conversation: {
+            id: convId,
+            type: 'dm',
+            title: null,
+            description: null,
+            avatar_key: null,
+            created_by: myId,
+            is_public: false,
+            is_mandatory: false,
+            requires_approval: false,
+            pinned_until: null,
+            topic: null,
+            invite_code: null,
+            pinned_message_id: null,
+            pinned_message_expires_at: null,
+            last_message_at: now,
+            created_at: now,
+          },
+          membership: {
+            role: 'member',
+            unread_count: 0,
+            muted_until: null,
+            last_read_at: now,
+            notif_level: 'all',
+            mentioned: false,
+          },
+          last_message: null,
+          other_member: {
+            id: profile.data.id,
+            username: profile.data.username,
+            display_name: profile.data.display_name,
+            avatar_key: profile.data.avatar_key,
+            last_seen_at: profile.data.last_seen_at,
+            show_presence: profile.data.show_presence,
+          },
+          other_member_last_read_at: null,
+        });
+      }
+
       sendTextMessage(convId, body);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
       router.replace(`/chat/${convId}`);
     } catch {
       Alert.alert('Error', 'No pudimos enviar el mensaje. Intentá de nuevo.');

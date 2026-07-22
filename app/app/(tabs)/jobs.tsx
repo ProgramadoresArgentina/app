@@ -5,6 +5,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Linking, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -12,9 +13,10 @@ import { es } from 'date-fns/locale';
 import { Body, Centered, ErrorBanner } from '@/components/ui';
 import { CoinLoader } from '@/components/CoinLoader';
 import { PixelTag } from '@/components/Badge';
-import { PageHeader } from '@/components/PageHeader';
+import { HeaderActionButton, PageHeader } from '@/components/PageHeader';
+import { GlobalHeaderActions } from '@/components/GlobalHeaderActions';
 import { SegmentedControl } from '@/components/SegmentedControl';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, tabAccentColors, useTheme } from '@/theme';
 import { useJobPosts, useMyJobMatches, type JobPost } from '@/features/jobs/hooks';
 
 type JobsFilter = 'all' | 'match';
@@ -81,6 +83,7 @@ function JobPostCard({ job, matched }: { job: JobPost; matched: boolean }) {
 
 export default function JobsScreen() {
   const t = useTheme();
+  const router = useRouter();
   const [filter, setFilter] = useState<JobsFilter>('all');
 
   const posts = useJobPosts();
@@ -95,7 +98,21 @@ export default function JobsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-      <PageHeader title="Empleos" />
+      <PageHeader
+        title="Empleos"
+        accentColor={tabAccentColors.jobs}
+        rightActions={
+          <>
+            <HeaderActionButton
+              icon="settings-outline"
+              label="Configurar"
+              accessibilityLabel="Configurar búsqueda laboral"
+              onPress={() => router.push('/job/skills')}
+            />
+            <GlobalHeaderActions />
+          </>
+        }
+      />
 
       {posts.isError ? (
         <ErrorBanner

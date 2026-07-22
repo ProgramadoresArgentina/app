@@ -4,19 +4,20 @@
  * (src/components) y del feature (src/features/chat/components).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ChatsSplash } from '@/components/ChatsSplash';
+import { GlobalHeaderActions } from '@/components/GlobalHeaderActions';
 import { HeaderActionButton, PageHeader } from '@/components/PageHeader';
 import { Body, Centered, ErrorBanner, InfoBanner } from '@/components/ui';
 import { SearchBar } from '@/components/SearchBar';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { DropdownMenu } from '@/components/DropdownMenu';
-import { ChatRow } from '@/features/chat/components/ChatRow';
+import { AVATAR_SIZE, ChatRow } from '@/features/chat/components/ChatRow';
 import { NewChatSheet } from '@/features/chat/components/NewChatSheet';
 import { ChatActionSheet } from '@/features/chat/components/ChatActionSheet';
 import { chatTitle, isGroupChat } from '@/features/chat/chatList';
@@ -25,11 +26,10 @@ import { useChats } from '@/features/chat/useChats';
 import { useChatClock } from '@/lib/useChatClock';
 import { initSendQueue, flushOutbox } from '@/lib/sendQueue';
 import { registerForPushNotifications, setupNotificationHandlers } from '@/lib/push';
-import { useNotifications } from '@/features/notifications/hooks';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, tabAccentColors, useTheme } from '@/theme';
 import type { ChatListItem } from '@/lib/types';
 
 type ChatFilter = 'all' | 'unread' | 'groups';
@@ -41,8 +41,6 @@ export default function Chats() {
   const userId = useSession((s) => s.session?.user.id);
   const isAdmin = useSession((s) => s.profile?.is_global_admin ?? false);
   const { data, isLoading, error, refetch } = useChats();
-  const notifications = useNotifications();
-  const unreadNotifications = (notifications.data ?? []).filter((n) => !n.read_at).length;
 
   // Splash se cierra cuando llega la primera respuesta (con o sin items)
   const [splashVisible, setSplashVisible] = useState(true);
@@ -195,6 +193,7 @@ export default function Chats() {
 
         <PageHeader
           title="Chats"
+          accentColor={tabAccentColors.chats}
           rightActions={
             selectMode ? (
               <Pressable onPress={exitSelectMode} hitSlop={8}>
@@ -202,12 +201,6 @@ export default function Chats() {
               </Pressable>
             ) : (
               <>
-                <HeaderActionButton
-                  icon={unreadNotifications > 0 ? 'notifications' : 'notifications-outline'}
-                  accessibilityLabel="Notificaciones"
-                  badge={unreadNotifications}
-                  onPress={() => router.push('/notifications')}
-                />
                 <HeaderActionButton
                   icon="add"
                   iconSize={18}
@@ -221,6 +214,7 @@ export default function Chats() {
                   accessibilityLabel="Más opciones"
                   onPress={() => setMenuVisible(true)}
                 />
+                <GlobalHeaderActions />
               </>
             )
           }
@@ -255,6 +249,9 @@ export default function Chats() {
             />
           )}
           ListHeaderComponent={listHeader}
+          ItemSeparatorComponent={() => (
+            <View style={{ marginLeft: spacing(4) + AVATAR_SIZE + spacing(3), height: StyleSheet.hairlineWidth, backgroundColor: softUI.borderSoft }} />
+          )}
           refreshing={false}
           ListEmptyComponent={
             isLoading ? null : (
@@ -318,7 +315,6 @@ export default function Chats() {
         onClose={() => setMenuVisible(false)}
         top={insets.top + spacing(15)}
         items={[
-          { label: 'Nuevo grupo', onPress: () => router.push('/new-group') },
           { label: 'Seleccionar chats', onPress: () => setSelectMode(true) },
           { label: 'Leer todo', onPress: () => void handleMarkAllRead() },
         ]}

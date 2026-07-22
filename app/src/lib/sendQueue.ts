@@ -265,6 +265,22 @@ function updateChatListWithPending(item: OutboxItem): void {
   });
 }
 
+/**
+ * Agrega (o reemplaza) una conversación al tope del cache local de chats.
+ * Usado al crear un chat nuevo: sin esto, el primer mensaje no tiene forma
+ * de reordenar la lista porque la conversación todavía no está en el cache
+ * (updateChatListWithPending solo actualiza entradas existentes) — sin este
+ * helper el chat nuevo dependía de que el evento realtime del INSERT llegue
+ * y dispare un refetch, lo cual puede tardar o perderse la carrera contra
+ * un invalidate prematuro.
+ */
+export function ensureChatAtTop(item: ChatListItem): void {
+  queryClient.setQueryData<ChatListItem[]>(queryKeys.chats, (old) => {
+    const rest = (old ?? []).filter((c) => c.conversation.id !== item.conversation.id);
+    return [item, ...rest];
+  });
+}
+
 function enqueueAndFlush(item: OutboxItem): void {
   const optimistic = buildOptimistic(item);
   upsertMessages([optimistic]);
@@ -370,6 +386,40 @@ export async function sendMediaMessage(
     mentions: opts?.mentions ?? [],
     mention_all: false,
     attachment: asset,
+    retry_count: 0,
+    status: 'pending',
+    created_at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Envía un sticker del tray personal: no se re-sube el archivo, solo se
+ * referencia el storage_key que ya está en el tray (asset.reuseStorageKey).
+ */
+export async function sendStickerMessage(
+  conversationId: string,
+  sticker: { storageKey: string; mime: string; bytes: number; width?: number; height?: number },
+  previewUri: string,
+  opts?: SendOpts
+): Promise<void> {
+  enqueueAndFlush({
+    client_id: makeClientId(),
+    conversation_id: conversationId,
+    type: 'sticker',
+    body: null,
+    reply_to_id: opts?.replyToId ?? null,
+    forward_of_id: null,
+    mentions: [],
+    mention_all: false,
+    attachment: {
+      uri: previewUri,
+      mime: sticker.mime,
+      ext: sticker.mime === 'image/png' ? 'png' : 'jpg',
+      bytes: sticker.bytes,
+      width: sticker.width,
+      height: sticker.height,
+      reuseStorageKey: sticker.storageKey,
+    },
     retry_count: 0,
     status: 'pending',
     created_at: new Date().toISOString(),
@@ -510,6 +560,28 @@ async function uploadAttachment(item: OutboxItem, messageId: string): Promise<At
     .eq('message_id', messageId)
     .maybeSingle();
   if (existing) return existing as Attachment;
+
+  // Stickers: el archivo ya está subido en el tray personal — solo referenciamos
+  // ese storage_key en el nuevo mensaje, sin volver a subir bytes.
+  if (asset.reuseStorageKey) {
+    const { data: inserted, error } = await supabase
+      .from('attachments')
+      .insert({
+        message_id: messageId,
+        storage_key: asset.reuseStorageKey,
+        mime: asset.mime,
+        bytes: asset.bytes,
+        width: asset.width ?? null,
+        height: asset.height ?? null,
+        duration_ms: null,
+        original_name: null,
+        waveform: null,
+      })
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    return inserted as Attachment;
+  }
 
   const presigned = await getUploadUrl({
     conversation_id: item.conversation_id,

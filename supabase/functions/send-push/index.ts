@@ -12,6 +12,7 @@
 //   - push_preview=false: título y body genéricos (privacidad)
 
 import { errorResponse, json, serviceClient } from "../_shared/utils.ts";
+import { presignGet } from "../_shared/s3.ts";
 
 type MessageRecord = {
   id: string;
@@ -30,6 +31,7 @@ const TYPE_LABEL: Record<string, string> = {
   video: "🎬 Video",
   audio: "🎙️ Nota de voz",
   file: "📎 Archivo",
+  sticker: "🎨 Sticker",
 };
 
 Deno.serve(async (req) => {
@@ -57,8 +59,8 @@ Deno.serve(async (req) => {
   // Fetch en paralelo: sender, conversación, miembros + autor del mensaje respondido
   const [{ data: sender }, { data: conversation }, { data: members }, replyAuthorResult] =
     await Promise.all([
-      db.from("profiles").select("display_name, username").eq("id", msg.sender_id).single(),
-      db.from("conversations").select("type, title").eq("id", msg.conversation_id).single(),
+      db.from("profiles").select("display_name, username, avatar_key").eq("id", msg.sender_id).single(),
+      db.from("conversations").select("type, title, avatar_key").eq("id", msg.conversation_id).single(),
       db
         .from("conversation_members")
         .select("user_id, muted_until, notif_level")
@@ -116,13 +118,25 @@ Deno.serve(async (req) => {
   const previewOf = new Map((profiles ?? []).map((p) => [p.id, p.push_preview]));
 
   const senderName = sender.display_name;
-  const title =
-    conversation.type === "dm"
-      ? senderName
-      : `${senderName} en ${conversation.title}`;
+  const isDm = conversation.type === "dm";
+  // DM: título = quién lo mandó, body = el mensaje solo.
+  // Grupo: título = nombre del grupo, body = "quién lo mandó: mensaje".
+  const title = isDm ? senderName : conversation.title;
 
   let previewBody = msg.body?.slice(0, 140) || TYPE_LABEL[msg.type] || "Nuevo mensaje";
   if (msg.mention_all) previewBody = `📢 ${previewBody}`;
+  const bodyText = isDm ? previewBody : `${senderName}: ${previewBody}`;
+
+  // Foto para la notificación: la del otro en un DM, la del grupo si es grupal.
+  const imageKey = isDm ? sender.avatar_key : conversation.avatar_key;
+  let imageUrl: string | null = null;
+  if (imageKey) {
+    try {
+      imageUrl = await presignGet(imageKey, 3600);
+    } catch {
+      imageUrl = null;
+    }
+  }
 
   const notifications = (tokens ?? [])
     .filter((t) => !blockedBy.has(t.user_id))
@@ -139,7 +153,8 @@ Deno.serve(async (req) => {
         to: t.token,
         sound: "default" as const,
         title: notifTitle,
-        body: hidePreview ? "Nuevo mensaje" : previewBody,
+        body: hidePreview ? "Nuevo mensaje" : bodyText,
+        ...(imageUrl && !hidePreview ? { richContent: { image: imageUrl } } : {}),
         data: {
           url: `paapp://chat/${msg.conversation_id}`,
           conversation_id: msg.conversation_id,

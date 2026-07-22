@@ -8,13 +8,17 @@ import Animated, {
   withTiming,
   interpolate,
   runOnJS,
+  ZoomIn,
+  LinearTransition,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { format } from 'date-fns';
 
 import { Body, Button, Input } from '@/components/ui';
+import { useMediaUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { deleteFailed, retryMessage } from '@/lib/sendQueue';
 import { useSession } from '@/stores/session';
@@ -26,7 +30,9 @@ import type { Receipts } from '@/features/chat/useMessages';
 import { AttachmentView } from './AttachmentView';
 import { LinkPreview, extractUrls } from './LinkPreview';
 import { VoiceNote } from './VoiceNote';
+import { ReactionAura, dominantReaction } from './ReactionAura';
 import { ReactionPicker } from './ReactionPicker';
+import { useSaveSticker } from '@/features/chat/useStickers';
 
 const SWIPE_THRESHOLD = 58;
 
@@ -51,7 +57,7 @@ function Ticks({ message, receipts }: { message: MessageWithMeta; receipts?: Rec
     <Ionicons
       name={read || delivered ? 'checkmark-done' : 'checkmark'}
       size={17}
-      color={read ? t.colors.primary : t.colors.textMuted}
+      color={read ? t.colors.success : t.colors.textMuted}
       accessibilityLabel={read ? 'Leído' : delivered ? 'Entregado' : 'Enviado'}
     />
   );
@@ -62,15 +68,92 @@ function Ticks({ message, receipts }: { message: MessageWithMeta; receipts?: Rec
  * (Linking.openURL con scheme propio no funciona en Expo Go).
  */
 function appLinkToPath(url: string): string | null {
-  const m = url.match(/^paapp:\/\/(user\/[0-9a-f-]{36}|events|jobs)$/i);
+  const m = url.match(
+    /^paapp:\/\/(user\/[0-9a-f-]{36}|events\/[0-9a-f-]{36}|events|job\/[0-9a-f-]{36}|jobs|post\/[0-9a-f-]{36})$/i
+  );
   return m ? `/${m[1]}` : null;
 }
 
 const APP_LINK_LABEL: [RegExp, string][] = [
   [/^paapp:\/\/user\//i, 'Ver perfil →'],
+  [/^paapp:\/\/events\//i, 'Ver evento →'],
   [/^paapp:\/\/events$/i, 'Ver eventos →'],
+  [/^paapp:\/\/job\//i, 'Ver oferta →'],
   [/^paapp:\/\/jobs$/i, 'Ver empleos →'],
+  [/^paapp:\/\/post\//i, 'Ver artículo →'],
 ];
+
+/**
+ * Un mensaje "compartir" (persona, evento, empleo…) sigue siempre el mismo
+ * formato: texto legible en las primeras líneas + el link paapp:// solo en
+ * la última. Se detecta así para renderizarlo como card en vez de texto
+ * plano — comunica "esto es una conexión interna", no un mensaje común.
+ */
+interface ShareContent {
+  lines: string[];
+  path: string;
+  label: string;
+}
+
+function parseShare(body: string): ShareContent | null {
+  const parts = body.trim().split('\n');
+  if (parts.length < 2) return null;
+  const last = (parts[parts.length - 1] ?? '').trim();
+  const path = appLinkToPath(last);
+  if (!path) return null;
+  const label = APP_LINK_LABEL.find(([re]) => re.test(last))?.[1].replace(' →', '') ?? 'Abrir en la app';
+  return { lines: parts.slice(0, -1), path, label };
+}
+
+/** Card para mensajes de "compartir" (persona/evento/empleo/post). */
+function ShareCard({ share }: { share: ShareContent }) {
+  const router = useRouter();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={share.label}
+      onPress={() => router.push(share.path as never)}
+      style={({ pressed }) => ({
+        borderRadius: 12,
+        overflow: 'hidden',
+        backgroundColor: 'rgba(0,0,0,0.18)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.14)',
+        opacity: pressed ? 0.85 : 1,
+      })}
+    >
+      <View style={{ padding: spacing(3), gap: 2 }}>
+        {share.lines.map((line, i) => (
+          <Text
+            key={i}
+            numberOfLines={i === 0 ? 2 : 1}
+            style={{
+              fontFamily: i === 0 ? fonts.bodyMedium : fonts.body,
+              fontSize: i === 0 ? 15 : 13,
+              color: i === 0 ? '#fff' : 'rgba(255,255,255,0.7)',
+            }}
+          >
+            {line}
+          </Text>
+        ))}
+      </View>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: 'rgba(255,255,255,0.16)',
+          paddingVertical: spacing(1.5),
+          alignItems: 'center',
+          flexDirection: 'row',
+          justifyContent: 'center',
+          gap: 4,
+        }}
+      >
+        <Ionicons name="open-outline" size={13} color={softUI.accent} />
+        <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: softUI.accent }}>{share.label}</Text>
+      </View>
+    </Pressable>
+  );
+}
 
 /** Cuerpo del mensaje con @menciones resaltadas y URLs tapeables. */
 function MessageBody({ body, mine }: { body: string; mine: boolean }) {
@@ -134,6 +217,27 @@ function MessageBody({ body, mine }: { body: string; mine: boolean }) {
   );
 }
 
+const STICKER_SIZE = 128;
+const LOCAL_PREFIX = 'local:';
+
+/** Imagen del sticker: sin fondo de burbuja, más grande, como WhatsApp. */
+function StickerContent({ message }: { message: MessageWithMeta }) {
+  const attachment = (message.attachments ?? [])[0];
+  const isLocal = !!attachment && attachment.storage_key.startsWith(LOCAL_PREFIX);
+  const localUri = isLocal ? attachment!.storage_key.slice(LOCAL_PREFIX.length) : null;
+  const { url } = useMediaUrl(!isLocal ? attachment?.storage_key : null);
+  const uri = localUri || url;
+
+  if (!attachment) return null;
+  return (
+    <View style={{ width: STICKER_SIZE, height: STICKER_SIZE }}>
+      {uri ? (
+        <Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="contain" />
+      ) : null}
+    </View>
+  );
+}
+
 const PARA_THRESHOLD = 3;
 
 function ExpandableBody({ body, mine }: { body: string; mine: boolean }) {
@@ -166,7 +270,12 @@ function ExpandableBody({ body, mine }: { body: string; mine: boolean }) {
   );
 }
 
-function GroupedReactions({ message }: { message: MessageWithMeta }) {
+/**
+ * Chips de reacciones discretos, colgando apenas del borde INFERIOR INTERNO
+ * de la burbuja: a la derecha en mensajes recibidos, a la izquierda en los
+ * míos. Muestran siempre la cantidad; la reacción propia se marca en lima.
+ */
+function GroupedReactions({ message, isMine }: { message: MessageWithMeta; isMine: boolean }) {
   const t = useTheme();
   const userId = useSession((s) => s.session?.user.id);
   const groups = useMemo(() => {
@@ -199,29 +308,55 @@ function GroupedReactions({ message }: { message: MessageWithMeta }) {
   };
 
   return (
-    <View style={{ flexDirection: 'row', gap: spacing(1), marginTop: spacing(1), flexWrap: 'wrap' }}>
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: 'absolute',
+        bottom: -9,
+        right: isMine ? undefined : 10,
+        left: isMine ? 10 : undefined,
+        flexDirection: 'row',
+        gap: 4,
+        zIndex: 3,
+      }}
+    >
       {groups.map(([emoji, g]) => (
-        <Pressable
+        <Animated.View
           key={emoji}
-          accessibilityRole="button"
-          accessibilityLabel={`Reacción ${emoji}, ${g.count}`}
-          onPress={() => void toggle(emoji, g.mine)}
-          style={{
-            flexDirection: 'row',
-            gap: 3,
-            backgroundColor: t.colors.surfaceHigh,
-            borderRadius: 999,
-            paddingHorizontal: spacing(2),
-            paddingVertical: 2,
-            borderWidth: g.mine ? 1 : 0,
-            borderColor: t.colors.primary,
-          }}
+          entering={ZoomIn.springify().damping(14).mass(0.6)}
+          layout={LinearTransition.springify().damping(16)}
         >
-          <Text style={{ fontSize: 12 }}>{emoji}</Text>
-          <Text style={{ fontSize: 11, color: t.colors.textMuted, fontFamily: fonts.bodyMedium }}>
-            {g.count}
-          </Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Reacción ${emoji}, ${g.count}`}
+            onPress={() => void toggle(emoji, g.mine)}
+            hitSlop={6}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 3,
+              backgroundColor: `${palette.carbon}D9`,
+              borderRadius: 999,
+              paddingHorizontal: 6,
+              paddingVertical: 2.5,
+              borderWidth: 1,
+              borderColor: g.mine ? `${softUI.accent}99` : `${t.colors.border}66`,
+              opacity: pressed ? 0.7 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 11, lineHeight: 14 }}>{emoji}</Text>
+            <Text
+              style={{
+                fontSize: 10,
+                lineHeight: 12,
+                fontFamily: fonts.bodyMedium,
+                color: g.mine ? softUI.accent : t.colors.textMuted,
+              }}
+            >
+              {g.count}
+            </Text>
+          </Pressable>
+        </Animated.View>
       ))}
     </View>
   );
@@ -340,7 +475,8 @@ export interface MessageBubbleProps {
   onReply: (message: MessageWithMeta) => void;
   onEdit: (message: MessageWithMeta) => void;
   onForward: (message: MessageWithMeta) => void;
-  onPin: (messageId: string | null) => void;
+  /** expiresAt: ISO de vencimiento, o null/undefined = sin vencimiento. */
+  onPin: (messageId: string | null, expiresAt?: string | null) => void;
   /** Tap en el preview de la respuesta: scrollear al mensaje original. */
   onPressReply: (messageId: string) => void;
   /** Tap en el nombre del remitente en grupos: abrir DM. */
@@ -367,6 +503,7 @@ export function MessageBubble({
   const userId = useSession((s) => s.session?.user.id);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const saveSticker = useSaveSticker();
 
   const isMine = message.sender_id === userId;
 
@@ -463,17 +600,43 @@ export function MessageBubble({
 
   const isPinned = pinnedMessageId === message.id;
 
+  const pinWithDuration = () => {
+    const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    Alert.alert('Fijar mensaje', '¿Por cuánto tiempo?', [
+      { text: '24 horas', onPress: () => onPin(message.id, inHours(24)) },
+      { text: '7 días', onPress: () => onPin(message.id, inHours(24 * 7)) },
+      { text: '30 días', onPress: () => onPin(message.id, inHours(24 * 30)) },
+      { text: 'Sin vencimiento', onPress: () => onPin(message.id, null) },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
+
   const menuActions: { label: string; danger?: boolean; action: () => void }[] = deleted
     ? []
     : [
         { label: 'Responder', action: () => onReply(message) },
         ...(canModerate
-          ? [{ label: isPinned ? 'Desfijar mensaje' : 'Fijar mensaje', action: () => onPin(isPinned ? null : message.id) }]
+          ? [{ label: isPinned ? 'Desfijar mensaje' : 'Fijar mensaje', action: () => (isPinned ? onPin(null) : pinWithDuration()) }]
           : []),
         ...(message.body
           ? [{ label: 'Copiar', action: () => void Clipboard.setStringAsync(message.body ?? '') }]
           : []),
         { label: 'Reenviar', action: () => onForward(message) },
+        ...(!isMine && message.type === 'sticker' && (message.attachments ?? [])[0]
+          ? [{
+              label: 'Guardar sticker',
+              action: () => {
+                const att = (message.attachments ?? [])[0]!;
+                saveSticker.mutate({
+                  storage_key: att.storage_key,
+                  mime: att.mime,
+                  bytes: att.bytes,
+                  width: att.width,
+                  height: att.height,
+                });
+              },
+            }]
+          : []),
         ...(isMine && message.type === 'text' && !message.edited_at &&
             Date.now() - new Date(message.created_at).getTime() < 30 * 60 * 1000
           ? [{ label: 'Editar', action: () => onEdit(message) }]
@@ -491,6 +654,16 @@ export function MessageBubble({
 
   const isFailed = message.local_status === 'failed';
 
+  // Reacción dominante: define el aura animada permanente de la burbuja.
+  const auraEmoji = useMemo(() => dominantReaction(message.reactions), [message.reactions]);
+  const hasReactions = !deleted && (message.reactions ?? []).length > 0;
+  // Sticker: sin fondo de burbuja ni padding, imagen grande y transparente.
+  const isSticker = message.type === 'sticker' && !deleted;
+  const share = useMemo(
+    () => (!deleted && message.type === 'text' && message.body ? parseShare(message.body) : null),
+    [deleted, message.type, message.body]
+  );
+
   return (
     <Animated.View
       style={[
@@ -498,6 +671,8 @@ export function MessageBubble({
           alignItems: isMine ? 'flex-end' : 'flex-start',
           paddingHorizontal: spacing(3),
           marginVertical: 2,
+          // Aire extra para los chips de reacciones que cuelgan de la burbuja
+          paddingBottom: hasReactions ? 10 : 0,
         },
         enterStyle,
       ]}
@@ -546,18 +721,21 @@ export function MessageBubble({
         onPress={message.local_status === 'failed' ? onFailedPress : undefined}
         style={{
           maxWidth: '80%',
-          minWidth: 80,
-          backgroundColor: isMine ? '#134D37' : '#1E2B32',
-          borderRadius: 20,
-          borderTopRightRadius: isMine ? 5 : 20,
-          borderTopLeftRadius: isMine ? 20 : 5,
+          minWidth: isSticker ? undefined : 80,
+          backgroundColor: isSticker ? 'transparent' : (isMine ? '#134D37' : '#1E2B32'),
+          borderRadius: isSticker ? 0 : 20,
+          borderTopRightRadius: isSticker ? 0 : (isMine ? 5 : 20),
+          borderTopLeftRadius: isSticker ? 0 : (isMine ? 20 : 5),
           borderWidth: 0,
-          paddingHorizontal: spacing(3),
-          paddingTop: spacing(2),
-          paddingBottom: spacing(1.5),
+          paddingHorizontal: isSticker ? 0 : spacing(3),
+          paddingTop: isSticker ? 0 : spacing(2),
+          paddingBottom: isSticker ? 0 : spacing(1.5),
           gap: spacing(0.5),
         }}
       >
+        {hasReactions && auraEmoji && !isSticker ? (
+          <ReactionAura emoji={auraEmoji} isMine={isMine} />
+        ) : null}
         {highlighted ? (
           <View
             pointerEvents="none"
@@ -637,6 +815,10 @@ export function MessageBubble({
               ? 'Mensaje eliminado por un admin'
               : 'Mensaje eliminado'}
           </Body>
+        ) : isSticker ? (
+          <StickerContent message={message} />
+        ) : share ? (
+          <ShareCard share={share} />
         ) : (
           <>
             {voiceAttachment ? (
@@ -652,7 +834,17 @@ export function MessageBubble({
           </>
         )}
 
-        <View style={{ flexDirection: 'row', gap: 3, alignSelf: 'flex-end', alignItems: 'center' }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            gap: 3,
+            alignSelf: 'flex-end',
+            alignItems: 'center',
+            ...(isSticker
+              ? { backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2, marginTop: -4 }
+              : {}),
+          }}
+        >
           {message.edited_at && !deleted ? (
             <Text style={{ fontFamily: fonts.body, fontSize: 10, color: 'rgba(255,255,255,0.6)', fontStyle: 'italic' }}>
               editado
@@ -663,12 +855,12 @@ export function MessageBubble({
           </Text>
           {isMine && !deleted ? <Ticks message={message} receipts={receipts} /> : null}
         </View>
+
+        <GroupedReactions message={message} isMine={isMine} />
       </Pressable>
       </View>
         </Animated.View>
       </GestureDetector>
-
-      <GroupedReactions message={message} />
 
       <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setMenuOpen(false)}>

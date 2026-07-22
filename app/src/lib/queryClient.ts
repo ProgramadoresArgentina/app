@@ -26,4 +26,7 @@ export const queryKeys = {
   search: (q: string) => ['search', q] as const,
   mediaUrl: (key: string) => ['mediaUrl', key] as const,
   notifications: ['notifications'] as const,
+  posts: ['posts'] as const,
+  adminPosts: ['posts', 'admin'] as const,
+  post: (id: string) => ['post', id] as const,
 };

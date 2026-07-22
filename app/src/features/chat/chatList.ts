@@ -10,6 +10,7 @@ export const TYPE_PREVIEW: Record<string, string> = {
   video: '🎬 Video',
   audio: '🎙 Nota de voz',
   file: '📎 Archivo',
+  sticker: '🎨 Sticker',
 };
 
 export const MUTE_OPTIONS = [

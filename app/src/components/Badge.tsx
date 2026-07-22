@@ -30,7 +30,7 @@ export function CountBadge({
         paddingHorizontal: size * 0.27,
       }}
     >
-      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: '#fff' }}>
+      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: muted ? '#fff' : softUI.bgMain }}>
         {count > 99 ? '99+' : count}
       </Text>
     </View>

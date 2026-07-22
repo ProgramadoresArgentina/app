@@ -24,6 +24,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Body, Button, ErrorBanner, Input, Screen } from '@/components/ui';
 import { BackButton, PageHeader } from '@/components/PageHeader';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
+import { isMembershipMuted, useMyMembership } from '@/features/chat/useChats';
 import { extractUrls } from '@/features/chat/components/LinkPreview';
 import { uploadAvatar } from '@/lib/avatar';
 import { queryKeys } from '@/lib/queryClient';
@@ -386,22 +387,8 @@ export default function ConversationInfo() {
   });
 
   // Membership actual del usuario (para estado de silencio)
-  const { data: myMembership } = useQuery({
-    queryKey: ['my_membership', conversationId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('conversation_members')
-        .select('muted_until,notif_level')
-        .eq('conversation_id', conversationId)
-        .eq('user_id', userId ?? '')
-        .single();
-      if (error) return null;
-      return data as Pick<ConversationMember, 'muted_until' | 'notif_level'>;
-    },
-    enabled: !!userId,
-  });
-
-  const isMuted = !!myMembership?.muted_until && new Date(myMembership.muted_until) > new Date();
+  const { data: myMembership } = useMyMembership(conversationId);
+  const isMuted = isMembershipMuted(myMembership);
 
   const { data: admins } = useQuery({
     queryKey: ['conv_admins', conversationId],

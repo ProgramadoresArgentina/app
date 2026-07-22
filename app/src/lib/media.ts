@@ -16,6 +16,7 @@ export const MAX_VIDEO_BYTES = Number(
 );
 
 const MAX_IMAGE_SIDE = 1600;
+const MAX_STICKER_SIDE = 512;
 // La URL firmada expira a los 5 minutos: cacheamos 4 para no servir vencidas.
 const MEDIA_URL_STALE_MS = 4 * 60_000;
 
@@ -74,6 +75,43 @@ export async function compressImage(uri: string): Promise<CompressedImage> {
   };
 }
 
+export interface CompressedSticker {
+  uri: string;
+  width: number;
+  height: number;
+  bytes: number;
+  mime: 'image/png';
+  ext: 'png';
+}
+
+/**
+ * Redimensiona a máx 512px de lado mayor, en PNG (a diferencia de
+ * compressImage no fuerza JPEG — preserva transparencia si la imagen
+ * original la tiene, útil para stickers con fondo recortado).
+ */
+export async function compressSticker(uri: string): Promise<CompressedSticker> {
+  const { width, height } = await getImageSize(uri);
+  const actions: ImageManipulator.Action[] = [];
+  if (Math.max(width, height) > MAX_STICKER_SIDE) {
+    actions.push(
+      width >= height ? { resize: { width: MAX_STICKER_SIDE } } : { resize: { height: MAX_STICKER_SIDE } }
+    );
+  }
+  const result = await ImageManipulator.manipulateAsync(uri, actions, {
+    format: ImageManipulator.SaveFormat.PNG,
+  });
+  const info = await FileSystem.getInfoAsync(result.uri, { size: true });
+  if (!info.exists) throw new Error('No se pudo procesar el sticker');
+  return {
+    uri: result.uri,
+    width: result.width,
+    height: result.height,
+    bytes: (info as any).size ?? 0,
+    mime: 'image/png',
+    ext: 'png',
+  };
+}
+
 async function fetchMediaUrl(storageKey: string): Promise<string> {
   const res = await invokeFunction<MediaUrlResponse>('get-media-url', {
     storage_key: storageKey,
@@ -113,7 +151,7 @@ export function useMediaUrl(storageKey: string | null | undefined): {
 
 /** Pide una presigned URL de subida para un attachment de mensaje. */
 export async function getUploadUrl(params: {
-  scope?: 'message' | 'avatar';
+  scope?: 'message' | 'avatar' | 'sticker' | 'post_cover';
   conversation_id?: string;
   message_id?: string;
   mime: string;

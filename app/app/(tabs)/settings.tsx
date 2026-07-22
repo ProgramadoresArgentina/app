@@ -90,6 +90,15 @@ export default function MyProfileScreen() {
         {profile ? (
           <ProfileView profile={profile} avatarUrl={avatar.url}>
             <View>
+              <SoftSectionLabel>Sobre la app</SoftSectionLabel>
+              <SoftCard>
+                <SoftRow
+                  icon="sparkles-outline"
+                  label="Beneficios de la app"
+                  onPress={() => router.push('/benefits')}
+                />
+              </SoftCard>
+
               <SoftSectionLabel>Privacidad</SoftSectionLabel>
               <SoftCard>
                 <SoftRow

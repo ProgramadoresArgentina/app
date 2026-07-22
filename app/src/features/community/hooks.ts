@@ -197,6 +197,7 @@ export interface ProfileUpdate {
   avatar_key?: string | null;
   show_presence?: boolean;
   push_preview?: boolean;
+  job_skill_ids?: number[];
 }
 
 /** Actualiza el perfil propio y sincroniza el store de sesión. */

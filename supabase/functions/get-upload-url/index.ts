@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
   }
 
   let body: {
-    scope?: "message" | "avatar";
+    scope?: "message" | "avatar" | "sticker" | "post_cover";
     conversation_id?: string;
     message_id?: string;
     mime?: string;
@@ -78,7 +78,19 @@ Deno.serve(async (req) => {
       return errorResponse("message_id inválido");
     }
   } else if (mime && !mime.startsWith("image/")) {
-    return errorResponse("Los avatares solo aceptan imágenes", 415);
+    return errorResponse("Los avatares, stickers y portadas solo aceptan imágenes", 415);
+  }
+
+  if (scope === "post_cover") {
+    const db = serviceClient();
+    const { data: profile, error } = await db
+      .from("profiles")
+      .select("is_global_admin")
+      .eq("id", user.id)
+      .single();
+    if (error || !profile?.is_global_admin) {
+      return errorResponse("Solo los administradores pueden subir portadas de posts", 403);
+    }
   }
 
   if (!mime || !(mime in MIME_RULES)) {
@@ -102,6 +114,12 @@ Deno.serve(async (req) => {
   if (scope === "avatar") {
     // Avatares de perfil/grupo: carpeta propia del usuario.
     key = `avatars/${user.id}/${crypto.randomUUID()}.${ext.toLowerCase()}`;
+  } else if (scope === "sticker") {
+    // Sticker tray personal: carpeta propia del usuario, reutilizable en varios envíos.
+    key = `stickers/${user.id}/${crypto.randomUUID()}.${ext.toLowerCase()}`;
+  } else if (scope === "post_cover") {
+    // Portada/imágenes inline de posts: ya validamos is_global_admin arriba.
+    key = `posts/${user.id}/${crypto.randomUUID()}.${ext.toLowerCase()}`;
   } else {
     // Membresía + permiso de publicación (mismas reglas que RLS de messages).
     const db = serviceClient();

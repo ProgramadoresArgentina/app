@@ -21,9 +21,10 @@ export const palette = {
   verdeAccion: '#4D6F1B', // CTA principal — botones, segmented control activo
   rojo: '#E05A4E', // errores / destructivo
   grisTexto: '#8A99A8',
-  celesteTick: '#53BDEB', // doble check de leído (estilo WhatsApp)
-  azulMencion: '#2196F3', // badge de mención @
-  verdeBadge: '#4CAF50', // badge de no leídos
+  celesteTick: '#53BDEB', // doble check de leído (estilo WhatsApp) — sin uso, ver softUI.accent
+  lima: '#B7FF00', // acento tech cyberpunk (== softUI.accent), para slots del theme "clásico"
+  azulMencion: '#00F0FF', // badge de mención @ — cian tech (== glitchCyan), no celeste WhatsApp
+  verdeBadge: '#B7FF00', // badge de no leídos — lima tech, no verde WhatsApp
   pizarra: '#3B4A5A', // acción neutral (swipe silenciar)
   pozo: '#12101A', // superficie más hundida que el fondo (tracks, wells)
   glitchRed: '#FF2E63', // canal rojo del flash "RGB split" (chat DM, mensaje nuevo)
@@ -129,8 +130,9 @@ export const softUI = {
   iconMuted: '#9A9AA3',
   accent: '#B7FF00',
   danger: '#E05A4E',
-  // Heatmap de racha de chat (perfil): casi negro con verde sutil en reposo.
-  heatmapInactive: '#12211A',
+  // Heatmap de racha de chat (perfil): paleta idéntica a la de contribuciones
+  // de GitHub (dark mode), de menos a más actividad.
+  heatmapLevels: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'] as string[],
   radiusCard: 16,
   radiusPill: 999,
   screenPadding: 20,
@@ -141,3 +143,15 @@ export const softUI = {
 export function useTheme(): Theme {
   return darkTheme;
 }
+
+/**
+ * Color de acento por sección (wayfinding): mismo color en la franja del
+ * PageHeader y en el tint activo de su tab en la bottom nav.
+ */
+export const tabAccentColors = {
+  chats: softUI.accent, // lima/verde
+  events: palette.celeste, // celeste/azul
+  posts: palette.sol, // dorado
+  conocer: palette.glitchRed, // rosa/rojo
+  jobs: palette.glitchCyan, // cian
+} as const;

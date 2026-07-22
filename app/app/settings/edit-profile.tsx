@@ -19,14 +19,13 @@ import {
   SoftScreen,
   SoftSectionLabel,
   SoftSwitch,
-  SoftTag,
 } from '@/components/SoftUI';
 import { fonts, softUI } from '@/theme';
 import { useSession } from '@/stores/session';
 import { invokeFunction } from '@/lib/supabase';
 import { compressImage, useMediaUrl } from '@/lib/media';
 import { errorMessage, useUpdateProfile } from '@/features/community/hooks';
-import { IT_ROLES, ARGENTINA_PROVINCES } from '@/lib/itRoles';
+import { ARGENTINA_PROVINCES } from '@/lib/itRoles';
 
 interface UploadUrlResponse {
   storage_key: string;
@@ -41,7 +40,6 @@ export default function EditProfileScreen() {
 
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
-  const [role, setRole] = useState<string | null>(profile?.tech_stack?.[0] ?? null);
   const [province, setProvince] = useState<string>(profile?.province ?? '');
   const [provincePickerOpen, setProvincePickerOpen] = useState(false);
   const [lookingForWork, setLookingForWork] = useState(profile?.looking_for_work ?? false);
@@ -101,7 +99,6 @@ export default function EditProfileScreen() {
       {
         display_name: displayName.trim(),
         bio: bio.trim() || null,
-        tech_stack: role ? [role] : [],
         province,
         looking_for_work: lookingForWork,
         website: website.trim() || null,
@@ -202,20 +199,6 @@ export default function EditProfileScreen() {
           style={{ minHeight: 90, textAlignVertical: 'top' }}
           maxLength={300}
         />
-
-        <View style={{ gap: 10 }}>
-          <SoftSectionLabel>Tu rol</SoftSectionLabel>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -12 }}>
-            {IT_ROLES.map((r) => (
-              <SoftTag
-                key={r}
-                label={r}
-                selected={role === r}
-                onPress={() => setRole(role === r ? null : r)}
-              />
-            ))}
-          </View>
-        </View>
 
         <View style={{ gap: 10 }}>
           <SoftSectionLabel>Tu provincia</SoftSectionLabel>
