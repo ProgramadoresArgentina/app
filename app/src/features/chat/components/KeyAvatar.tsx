@@ -13,6 +13,6 @@ export function KeyAvatar({
   avatarKey: string | null | undefined;
   size?: number;
 }) {
-  const { url } = useMediaUrl(avatarKey);
-  return <Avatar name={name} uri={url} size={size} />;
+  const { url, isLoading } = useMediaUrl(avatarKey);
+  return <Avatar name={name} uri={url} size={size} loading={isLoading} />;
 }

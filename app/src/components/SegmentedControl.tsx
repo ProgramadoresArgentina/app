@@ -1,10 +1,10 @@
 /**
- * Segmented control compartido: track hundido con pills, opción activa
- * resaltada con surface + borde. Usado para los filtros de Chats.
+ * Segmented control compartido: pills sobre un track oscuro; la opción
+ * activa es una pill blanca con texto oscuro (sistema neutro).
  */
 import React from 'react';
 import { Pressable, Text, View, ViewStyle } from 'react-native';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing } from '@/theme';
 
 export interface SegmentOption<K extends string> {
   key: K;
@@ -22,14 +22,13 @@ export function SegmentedControl<K extends string>({
   onChange: (key: K) => void;
   style?: ViewStyle;
 }) {
-  const t = useTheme();
   return (
     <View
       style={[
         {
           flexDirection: 'row',
-          backgroundColor: t.colors.surfaceLow,
-          borderRadius: 14,
+          backgroundColor: softUI.bgCard,
+          borderRadius: softUI.radiusPill,
           padding: 4,
         },
         style,
@@ -47,20 +46,17 @@ export function SegmentedControl<K extends string>({
               flex: 1,
               alignItems: 'center',
               justifyContent: 'center',
-              paddingVertical: spacing(2),
-              borderRadius: 11,
-              backgroundColor: active ? t.colors.surface : 'transparent',
-              borderWidth: active ? 1 : 0,
-              borderColor: `${softUI.accent}55`,
+              paddingVertical: spacing(2.5),
+              borderRadius: softUI.radiusPill,
+              backgroundColor: active ? softUI.accent : 'transparent',
             }}
           >
             <Text
+              numberOfLines={1}
               style={{
-                fontFamily: fonts.pixel,
-                fontSize: 12,
-                letterSpacing: 0.5,
-                textTransform: 'uppercase',
-                color: active ? softUI.accent : t.colors.textMuted,
+                fontFamily: fonts.bodyMedium,
+                fontSize: 14,
+                color: active ? softUI.bgMain : softUI.textSecondary,
               }}
             >
               {opt.label}

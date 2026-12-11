@@ -30,33 +30,30 @@ export function CountBadge({
         paddingHorizontal: size * 0.27,
       }}
     >
-      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: muted ? '#fff' : softUI.bgMain }}>
+      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: muted ? softUI.textPrimary : softUI.bgMain }}>
         {count > 99 ? '99+' : count}
       </Text>
     </View>
   );
 }
 
-/** Tag pixelado estilo terminal: borde lima, texto en mayúsculas. */
+/** Chip chico neutro (ej. rol, "Admin"). Nombre heredado del estilo pixel anterior. */
 export function PixelTag({ label }: { label: string }) {
   return (
     <View
       style={{
-        borderWidth: 1,
-        borderColor: `${softUI.accent}88`,
-        borderRadius: 4,
-        paddingHorizontal: 6,
+        backgroundColor: softUI.bgCardHover,
+        borderRadius: 999,
+        paddingHorizontal: 8,
         paddingVertical: 2,
         alignSelf: 'flex-start',
       }}
     >
       <Text
         style={{
-          fontFamily: fonts.pixel,
-          fontSize: 8,
-          letterSpacing: 0.5,
-          textTransform: 'uppercase',
-          color: softUI.accent,
+          fontFamily: fonts.bodyMedium,
+          fontSize: 10,
+          color: softUI.textSecondary,
         }}
       >
         {label}
@@ -65,7 +62,7 @@ export function PixelTag({ label }: { label: string }) {
   );
 }
 
-/** Marca de mención "@" (azul). */
+/** Marca de mención "@". */
 export function MentionBadge({ size = 22 }: { size?: number }) {
   const t = useTheme();
   return (
@@ -80,7 +77,7 @@ export function MentionBadge({ size = 22 }: { size?: number }) {
         paddingHorizontal: size * 0.27,
       }}
     >
-      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: '#fff' }}>@</Text>
+      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.55, color: softUI.bgMain }}>@</Text>
     </View>
   );
 }

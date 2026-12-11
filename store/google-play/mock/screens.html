@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>IT Argentina — capturas para Google Play</title>
+<!--
+  Capturas de la ficha de Google Play: cada .screen mide 360×640 CSS px y se
+  renderiza a 1080×1920 (deviceScaleFactor 3) con render.mjs. Los datos son
+  de ejemplo; el diseño replica la app (dark neutro, Inter, Ionicons).
+-->
+<style>
+  @font-face { font-family: Inter; font-weight: 400; src: url(fonts/Inter_400Regular.ttf); }
+  @font-face { font-family: Inter; font-weight: 500; src: url(fonts/Inter_500Medium.ttf); }
+  @font-face { font-family: Inter; font-weight: 700; src: url(fonts/Inter_700Bold.ttf); }
+  @font-face { font-family: Ionicons; src: url(fonts/Ionicons.ttf); }
+  :root {
+    --bg: #121212; --card: #1E1E1E; --hover: #2A2A2A; --text: #F5F5F5; --muted: #8E8E8E;
+    --orange: #F28C38; --blue: #4C8DF6; --red: #E05A4E; --green: #3FB68B; --event: #66B48A;
+    --lila: #F1C7F6; --celeste: #75AADB; --sol: #F6B40E;
+    --avatar-grad: linear-gradient(135deg, #76D3ED, #A29DFF);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; font-family: Inter, sans-serif; color: var(--text); display: flex; flex-wrap: wrap; gap: 24px; padding: 24px; }
+  i[data-i] { font-family: Ionicons; font-style: normal; line-height: 1; display: inline-block; }
+  .screen { width: 360px; height: 640px; background: var(--bg); position: relative; overflow: hidden; flex: none; }
+  .status { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 12.5px; font-weight: 500; }
+  .status .ic { display: flex; gap: 5px; font-size: 13px; }
+  .row { display: flex; align-items: center; }
+  .av { border-radius: 50%; object-fit: cover; flex: none; background: var(--hover); }
+  .circle-btn { width: 40px; height: 40px; border-radius: 50%; background: var(--card); display: flex; align-items: center; justify-content: center; font-size: 19px; }
+  .pill { border-radius: 999px; }
+  .muted { color: var(--muted); }
+  /* barra inferior flotante */
+  .tabbar { position: absolute; left: 16px; right: 16px; bottom: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .tabbar .bar { height: 58px; border-radius: 29px; background: var(--hover); display: flex; padding: 5px; gap: 2px; box-shadow: 0 8px 24px #0009; }
+  .tabbar .item { width: 74px; border-radius: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10.5px; color: var(--muted); }
+  .tabbar .item i { font-size: 20px; }
+  .tabbar .item.on { background: var(--bg); color: var(--text); }
+  .tabbar .me { width: 58px; height: 58px; border-radius: 50%; background: var(--hover); display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 24px #0009; }
+
+  /* ── Muro ── */
+  .wall-glow { position: absolute; inset: 0 0 auto 0; height: 300px; background: linear-gradient(var(--hover), var(--bg)); }
+  .wall-title { font-size: 27px; line-height: 32px; padding: 6px 16px 0; letter-spacing: -0.5px; }
+  .wall-title b { font-weight: 700; }
+  .stories { display: flex; gap: 12px; padding: 16px 16px 0; }
+  .story { width: 80px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--muted); position: relative; }
+  .story .ring { width: 72px; height: 72px; border-radius: 50%; border: 2px solid transparent; display: flex; align-items: center; justify-content: center; }
+  .story .ring.unread { border-color: var(--text); }
+  .story .badge { position: absolute; top: -2px; right: 0; min-width: 20px; height: 20px; border-radius: 10px; background: var(--red); font-size: 11px; font-weight: 700; color: #fff; display: flex; align-items: center; justify-content: center; padding: 0 5px; border: 2px solid var(--bg); }
+  .story .new { width: 72px; height: 72px; border-radius: 50%; background: var(--text); color: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 32px; }
+  .story .typing { position: absolute; top: -4px; right: -6px; height: 24px; border-radius: 12px; padding: 0 6px 0 2px; background: var(--red); border: 2px solid var(--bg); display: flex; align-items: center; gap: 4px; }
+  .story .typing img { width: 16px; height: 16px; border-radius: 50%; }
+  .story .typing b { width: 5px; height: 5px; border-radius: 50%; background: #F5F5F5; display: block; }
+  .allbtn { margin: 12px 16px 0; height: 42px; border-radius: 21px; background: var(--card); display: flex; align-items: center; gap: 10px; padding: 0 16px; font-size: 13.5px; font-weight: 500; }
+  .bento { margin: 14px 16px 0; background: var(--card); border-radius: 24px; padding: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 14px; background: var(--hover); font-size: 12px; font-weight: 500; }
+  .mini { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--muted); display: flex; align-items: center; justify-content: center; font-size: 14px; }
+  .posts-h { padding: 18px 16px 10px; }
+  .posts-h h3 { font-size: 20px; font-weight: 700; margin-bottom: 10px; }
+  .tab { height: 32px; padding: 0 13px; border-radius: 10px; background: var(--card); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .tab.on { background: var(--avatar-grad); color: var(--bg); font-weight: 700; }
+  .tab .cnt { min-width: 19px; height: 19px; border-radius: 10px; background: #fff; color: var(--bg); font-size: 10.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 5px; }
+  .post { margin: 0 8px 8px; background: var(--card); border-radius: 24px; padding: 14px 12px; display: flex; gap: 10px; }
+  .post .name { font-size: 14px; font-weight: 700; }
+  .post .meta { font-size: 12px; color: var(--muted); }
+  .post p { font-size: 14px; line-height: 20px; margin-top: 4px; }
+  .post p .m { color: var(--blue); font-weight: 700; }
+  .post .img { margin-top: 10px; height: 150px; border-radius: 16px; background-size: cover; background-position: center; }
+  .post .acts { display: flex; gap: 22px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .post .acts span { display: flex; align-items: center; gap: 5px; }
+
+  /* ── Chat ── */
+  .chat-h { display: flex; align-items: center; gap: 12px; padding: 4px 16px 10px; }
+  .chat-h .t { flex: 1; }
+  .chat-h .t b { font-size: 15.5px; display: block; }
+  .chat-h .t span { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+  .msgs { padding: 4px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .day { align-self: center; background: var(--card); border-radius: 10px; padding: 4px 10px; font-size: 11px; color: var(--muted); margin: 4px 0; }
+  .b { max-width: 78%; border-radius: 16px; padding: 7px 10px 6px; font-size: 14px; line-height: 19px; position: relative; }
+  .b.in { background: #1E1E1E; align-self: flex-start; border-top-left-radius: 4px; }
+  .b.out { background: #323234; align-self: flex-end; border-top-right-radius: 4px; }
+  .b .who { font-size: 12px; font-weight: 700; margin-bottom: 2px; display: flex; gap: 6px; align-items: center; }
+  .b .prov { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+  .b .tm { font-size: 10.5px; color: var(--muted); float: right; margin: 6px 0 -2px 8px; display: flex; align-items: center; gap: 3px; }
+  .b .tm i { color: var(--blue); font-size: 13px; }
+  .lp { background: #12121266; border-radius: 12px; overflow: hidden; margin: 4px 0 2px; }
+  .lp .im { height: 86px; background-size: cover; background-position: center; }
+  .lp .tx { padding: 6px 8px; }
+  .lp .d { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; font-weight: 500; }
+  .lp .ti { font-size: 12.5px; font-weight: 500; }
+  .voice { display: flex; align-items: center; gap: 9px; width: 236px; padding: 3px 0; }
+  .voice .play { font-size: 27px; width: 28px; }
+  .wave { flex: 1; position: relative; height: 26px; display: flex; align-items: center; gap: 2px; }
+  .wave s { flex: 1; border-radius: 2px; background: #F5F5F559; text-decoration: none; display: block; }
+  .wave s.p { background: var(--blue); }
+  .wave .th { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--blue); top: 7px; }
+  .voice .vt { font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+  .voice .va { position: relative; }
+  .voice .va .mic { position: absolute; left: -6px; bottom: -2px; width: 18px; height: 18px; border-radius: 50%; background: var(--card); color: var(--green); font-size: 12px; display: flex; align-items: center; justify-content: center; }
+  .composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px 14px; display: flex; gap: 8px; align-items: center; background: var(--bg); }
+  .composer .plus, .composer .mic { width: 40px; height: 40px; border-radius: 50%; background: #FFFFFF1A; display: flex; align-items: center; justify-content: center; font-size: 21px; color: #A3A3A3; flex: none; }
+  .composer .in { flex: 1; height: 42px; border-radius: 21px; background: #FFFFFF17; border: 1px solid #FFFFFF12; padding: 0 16px; display: flex; align-items: center; font-size: 14.5px; color: #FFFFFF59; }
+  .rec { flex: 1; height: 42px; border-radius: 21px; background: #FFFFFF17; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 14.5px; }
+  .rec .hint { flex: 1; text-align: center; color: var(--muted); font-size: 13.5px; font-weight: 500; }
+  .bigmic { width: 70px; height: 70px; border-radius: 50%; background: var(--text); color: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 30px; margin: -14px -4px -14px 0; flex: none; box-shadow: 0 4px 18px #0008; }
+  .lockpill { position: absolute; right: 22px; bottom: 98px; width: 42px; padding: 10px 0; border-radius: 21px; background: var(--hover); display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 16px; }
+
+  /* ── Eventos ── */
+  .ev-top { display: flex; align-items: center; gap: 10px; padding: 6px 16px 0; }
+  .ev-top h2 { font-size: 26px; font-weight: 700; flex: 1; display: flex; align-items: center; gap: 6px; letter-spacing: -0.4px; }
+  .pillgroup { display: flex; background: var(--card); border-radius: 22px; padding: 3px; }
+  .pillgroup span { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .modes { margin: 12px 16px 16px; display: flex; background: var(--card); border-radius: 22px; padding: 3px; }
+  .modes span { flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+  .modes span.on { background: var(--text); color: var(--bg); font-weight: 700; }
+  .evcard { margin: 0 16px 12px; height: 250px; border-radius: 28px; overflow: hidden; position: relative; background-size: cover; background-position: top; }
+  .evcard::after { content: ""; position: absolute; inset: 45% 0 0 0; background: linear-gradient(#12121200, #121212E6); }
+  .evcard .top { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; z-index: 1; }
+  .gchip { height: 30px; padding: 0 12px; border-radius: 15px; background: #121212B3; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; }
+  .evcard .bot { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 1; }
+  .evcard .bot h4 { font-size: 23px; line-height: 28px; font-weight: 700; letter-spacing: -0.3px; }
+  .evcard .bot .m { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13.5px; }
+  .evcard .bot .m span:first-child { color: #F5F5F5CC; }
+  .fab { position: absolute; right: 18px; bottom: 84px; width: 62px; height: 62px; border-radius: 18px; background: var(--avatar-grad); display: flex; align-items: center; justify-content: center; font-size: 34px; color: var(--bg); box-shadow: 0 8px 20px #0008; }
+
+  /* ── Detalle de evento ── */
+  .hero { height: 268px; border-bottom-left-radius: 32px; border-bottom-right-radius: 32px; overflow: hidden; position: relative; background-size: cover; background-position: top; }
+  .hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 110px; background: linear-gradient(#12121299, #12121200); }
+  .glass { width: 42px; height: 42px; border-radius: 50%; background: #12121280; border: 1px solid #F5F5F533; display: flex; align-items: center; justify-content: center; font-size: 19px; }
+  .hero .bar { position: absolute; top: 36px; left: 16px; right: 16px; display: flex; justify-content: space-between; z-index: 1; }
+  .hero .chips { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; justify-content: space-between; z-index: 1; }
+  .datechip { height: 34px; padding: 0 14px; border-radius: 17px; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--bg); letter-spacing: .4px; }
+  .dbody { padding: 18px 20px 0; }
+  .dbody h1 { font-size: 25px; line-height: 31px; font-weight: 700; letter-spacing: -0.4px; }
+  .dmeta { display: flex; gap: 16px; margin-top: 7px; font-size: 13px; color: var(--muted); }
+  .dmeta span { display: flex; gap: 5px; align-items: center; }
+  .social { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+  .stack { display: flex; }
+  .stack img, .stack .more { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--bg); margin-left: -10px; object-fit: cover; }
+  .stack img:first-child { margin-left: 0; }
+  .stack .more { background: var(--hover); display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; }
+  .dtabs { display: flex; gap: 8px; margin-top: 16px; }
+  .dtabs span { flex: 1; height: 42px; border-radius: 21px; border: 1px solid var(--hover); display: flex; align-items: center; justify-content: center; font-size: 14px; color: var(--muted); font-weight: 500; }
+  .dtabs span.on { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 700; }
+  .dsec { margin-top: 16px; display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; }
+  .tchip { height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; }
+  .ddesc { font-size: 14.5px; line-height: 21px; color: var(--muted); margin-top: 6px; }
+  .ctabar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 16px; display: flex; gap: 10px; background: var(--bg); }
+  .cta { flex: 1; height: 52px; border-radius: 26px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 700; }
+
+  /* ── Perfil ── */
+  .cover { height: 170px; background-size: cover; background-position: center; position: relative; }
+  .cover .bar { position: absolute; top: 34px; right: 16px; display: flex; gap: 8px; }
+  .pav { position: absolute; left: 20px; top: 128px; width: 88px; height: 88px; border-radius: 50%; border: 4px solid var(--bg); object-fit: cover; }
+  .pbody { padding: 54px 20px 0; }
+  .pbody h1 { font-size: 23px; font-weight: 700; letter-spacing: -0.3px; }
+  .lvl { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 11px; background: #F6B40E26; color: var(--sol); font-size: 11.5px; font-weight: 700; margin-left: 8px; vertical-align: middle; }
+  .actbtn { position: absolute; right: 20px; top: 182px; height: 38px; padding: 0 18px; border-radius: 19px; background: var(--avatar-grad); color: var(--bg); display: flex; align-items: center; font-size: 14px; font-weight: 700; }
+  .stats { display: flex; gap: 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px; }
+  .stats b { color: var(--text); }
+  .bio { font-size: 14px; line-height: 20px; margin-top: 10px; }
+  .ptabs { display: flex; margin-top: 14px; border-bottom: 1px solid #FFFFFF0F; }
+  .ptabs span { flex: 1; text-align: center; padding: 11px 0; font-size: 14px; color: var(--muted); font-weight: 500; }
+  .ptabs span.on { color: var(--text); font-weight: 700; border-bottom: 2px solid var(--text); }
+
+  /* ── Todos los chats ── */
+  .ph { display: flex; align-items: center; gap: 12px; padding: 6px 16px 12px; }
+  .ph h1 { font-size: 26px; font-weight: 700; flex: 1; letter-spacing: -0.4px; }
+  .feat { margin: 0 12px 10px; background: var(--card); border-radius: 40px; padding: 20px; border: 1px solid #FFFFFF0F; }
+  .feat .hd { display: flex; align-items: center; gap: 14px; }
+  .feat .ic { width: 54px; height: 54px; border-radius: 50%; background: linear-gradient(135deg, var(--event), var(--orange)); display: flex; align-items: center; justify-content: center; }
+  .feat .hd b { flex: 1; font-size: 19px; font-weight: 400; }
+  .feat .star { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--hover); display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .feat .msg { display: flex; gap: 14px; margin-top: 18px; align-items: flex-start; }
+  .pl { display: flex; flex-direction: column; align-items: flex-start; }
+  .pl span { background: var(--lila); color: var(--bg); font-size: 15px; line-height: 21px; font-weight: 500; padding: 4px 12px; border-radius: 16px; position: relative; margin-top: -1px; }
+  .pl span:first-child::before { content: ""; position: absolute; left: -4px; top: 9px; width: 12px; height: 12px; background: var(--lila); transform: rotate(45deg); border-radius: 2px; }
+  .feat .ft { display: flex; justify-content: space-between; margin-top: 18px; }
+  .fp { height: 48px; border-radius: 24px; border: 1px solid var(--hover); background: var(--bg); display: flex; align-items: center; gap: 8px; padding: 0 16px 0 5px; font-size: 14.5px; font-weight: 500; }
+  .fp .st { display: flex; }
+  .fp .st img { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--card); margin-left: -11px; object-fit: cover; }
+  .fp .st img:first-child { margin-left: 0; }
+  .fp .ico { width: 38px; height: 38px; border-radius: 50%; background: var(--hover); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .lc { margin: 0 12px 9px; background: var(--card); border-radius: 36px; padding: 16px 14px 16px 16px; display: flex; align-items: center; gap: 12px; }
+  .lc .tt { flex: 1; min-width: 0; }
+  .lc .tt b { font-size: 16.5px; font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lc .tt span { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+  .ur { min-width: 19px; height: 19px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; margin-left: 4px; }
+  .kic { width: 36px; height: 36px; border-radius: 50%; background: var(--hover); display: flex; align-items: center; justify-content: center; font-size: 15px; flex: none; }
+  .klb { height: 36px; border-radius: 18px; background: var(--hover); padding: 0 12px; display: flex; align-items: center; font-size: 12.5px; font-weight: 500; margin-left: -8px; flex: none; }
+
+  /* ── Notificaciones ── */
+  .nchips { display: flex; gap: 8px; padding: 0 16px 6px; }
+  .nchips span { height: 34px; padding: 0 14px; border-radius: 17px; background: var(--card); display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+  .nchips span.on { background: var(--text); color: var(--bg); font-weight: 700; }
+  .nchips .rc { min-width: 19px; height: 19px; border-radius: 10px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+  .ngroup { margin: 10px 16px 0; }
+  .ngroup h5 { font-size: 13px; color: var(--muted); font-weight: 500; margin: 6px 4px 8px; }
+  .ncard { background: var(--card); border-radius: 22px; overflow: hidden; }
+  .nrow { display: flex; gap: 12px; padding: 13px 14px; align-items: flex-start; }
+  .nrow + .nrow { border-top: 1px solid #FFFFFF0D; }
+  .nic { width: 40px; height: 40px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-size: 18px; flex: none; }
+  .nrow .tx { flex: 1; }
+  .nrow .tx b { font-size: 14px; font-weight: 700; display: block; line-height: 19px; }
+  .nrow .tx span { font-size: 13px; color: var(--muted); line-height: 18px; display: block; margin-top: 2px; }
+  .nrow .tm { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); }
+
+  /* ── Login ── */
+  .login { background: #181818; }
+  .login .bg { position: absolute; inset: 0 0 auto 0; height: 640px; background: url(../../../app/assets/login-bg.jpg) top center / cover; }
+  .login .bg::after { content: ""; position: absolute; inset: 40% 0 0 0; background: linear-gradient(#18181800, #181818 60%); }
+  .login .ct { position: absolute; left: 24px; right: 24px; bottom: 44px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .login .ct img { width: 56px; height: 56px; }
+  .login .ct h1 { font-size: 30px; font-weight: 700; margin-top: 12px; letter-spacing: -0.5px; }
+  .login .ct p { font-size: 15px; line-height: 21px; color: #F5F5F5BF; margin-top: 8px; }
+  .gbtn { margin-top: 26px; width: 100%; height: 54px; border-radius: 27px; background: #fff; color: #121212; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15.5px; font-weight: 700; }
+  .login .legal { margin-top: 18px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- 1. Muro -->
+<section class="screen" id="01-muro">
+  <div class="wall-glow"></div>
+  <div style="position:relative">
+    <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+    <div class="row" style="justify-content:space-between;padding:6px 16px 0">
+      <img class="av" src="../../../app/assets/avatars/avatar-03.png" style="width:40px;height:40px;border:2px solid #F5F5F5" />
+      <div class="row" style="gap:8px"><span class="circle-btn"><i data-i="search"></i></span><span class="circle-btn"><i data-i="ellipsis-horizontal"></i></span></div>
+    </div>
+    <div class="wall-title" style="margin-top:10px">Tu <b>muro</b><br/>en la comunidad</div>
+    <div class="stories">
+      <div class="story"><div class="new"><i data-i="add"></i></div>Nuevo</div>
+      <div class="story"><div class="ring unread"><img class="av" src="../../../app/assets/avatars/avatar-07.png" style="width:66px;height:66px"/></div><span class="typing"><img src="../../../app/assets/avatars/avatar-12.png"/><span style="display:flex;gap:3px"><b></b><b></b><b style="opacity:.3"></b></span></span><span style="color:#F5F5F5">Frontend</span></div>
+      <div class="story"><div class="ring unread"><img class="av" src="../../../app/assets/avatars/avatar-11.png" style="width:66px;height:66px"/></div><span class="badge">1</span><span style="color:#F5F5F5">Lucía</span></div>
+      <div class="story"><div class="ring"><img class="av" src="../../../app/assets/avatars/avatar-05.png" style="width:66px;height:66px"/></div>General</div>
+      <div class="story"><div class="ring"><img class="av" src="../../../app/assets/avatars/avatar-09.png" style="width:66px;height:66px"/></div>Martín</div>
+    </div>
+    <div class="allbtn"><i data-i="chatbubbles-outline" style="font-size:17px"></i>Ver todos los chats<i data-i="chevron-forward" class="muted" style="margin-left:auto;font-size:15px"></i></div>
+    <div class="bento">
+      <div style="font-size:16.5px;color:var(--muted);height:52px">Escribile a la comunidad…</div>
+      <div class="row"><span class="chip"><i data-i="sparkles"></i>Nuevo post</span><span style="flex:1"></span><span class="row" style="gap:8px"><span class="mini"><i data-i="image-outline"></i></span><span class="mini"><i data-i="camera-outline"></i></span></span></div>
+    </div>
+    <div class="posts-h">
+      <h3>Posts</h3>
+      <div class="row" style="gap:8px"><span class="tab on">Todos <span class="cnt">12</span></span><span class="tab">Siguiendo <span class="cnt">4</span></span></div>
+    </div>
+    <div class="post">
+      <img class="av" src="../../../app/assets/avatars/avatar-11.png" style="width:40px;height:40px"/>
+      <div style="flex:1">
+        <div class="row" style="gap:6px"><span class="name">Lucía Fernández</span><span class="meta">@luciadev · 12 min</span></div>
+        <p>¡Conseguí mi primer laburo como dev React! 🎉 Gracias <span class="m">@martinbe</span> por la mentoría y a todos los del grupo de Frontend.</p>
+      </div>
+    </div>
+  </div>
+  <div class="tabbar"><div class="bar"><div class="item on"><i data-i="home"></i>Muro</div><div class="item"><i data-i="calendar-outline"></i>Eventos</div></div><div class="me"><img class="av" src="../../../app/assets/avatars/avatar-03.png" style="width:44px;height:44px"/></div></div>
+</section>
+
+<!-- 2. Chat de grupo -->
+<section class="screen" id="02-chat">
+  <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+  <div class="chat-h">
+    <span class="circle-btn"><i data-i="chevron-back"></i></span>
+    <div class="t"><b>Frontend Argentina</b><span><i data-i="globe-outline"></i>Público · 1.248 miembros</span></div>
+    <img class="av" src="../../../app/assets/avatars/avatar-07.png" style="width:40px;height:40px"/>
+  </div>
+  <div class="msgs">
+    <div class="day">Hoy</div>
+    <div class="b in"><div class="who" style="color:#75AADB">Martín Benítez <span class="prov" style="background:#75AADB26;color:#75AADB">CABA</span></div>¿Alguien probó React 20? Me pasaron este artículo con lo nuevo 👇
+      <div class="lp"><div class="im" style="background-image:url(../../../app/assets/default-cover.jpg)"></div><div class="tx"><div class="d">react.dev</div><div class="ti">React 20: Server Components por defecto</div></div></div>
+      <span class="tm">10:24</span></div>
+    <div class="b out">Sí! Lo migré ayer en el laburo, el compilador anda joya 🚀<span class="tm">10:26 <i data-i="checkmark-done"></i></span></div>
+    <div class="b in"><div class="who" style="color:#F28C38">Sofía Ruiz <span class="prov" style="background:#F28C3826;color:#F28C38">Córdoba</span></div>
+      <div class="voice"><i data-i="play" class="play"></i>
+        <div style="flex:1"><div class="wave">
+          <s style="height:8px"></s><s style="height:14px"></s><s style="height:20px"></s><s style="height:11px"></s><s style="height:24px"></s><s style="height:16px"></s><s style="height:9px"></s><s style="height:19px"></s><s style="height:25px"></s><s style="height:13px"></s><s style="height:7px"></s><s style="height:17px"></s><s style="height:22px"></s><s style="height:12px"></s><s style="height:18px"></s><s style="height:8px"></s><s style="height:15px"></s><s style="height:21px"></s><s style="height:10px"></s><s style="height:6px"></s>
+          <span class="th" style="left:-6px"></span></div><div class="vt">0:42</div></div>
+        <div class="va"><img class="av" src="../../../app/assets/avatars/avatar-12.png" style="width:40px;height:40px"/><span class="mic"><i data-i="mic"></i></span></div>
+      </div><span class="tm">10:31</span></div>
+    <div class="b out" style="padding-bottom:6px">
+      <div class="voice"><i data-i="pause" class="play"></i>
+        <div style="flex:1"><div class="wave">
+          <s class="p" style="height:10px"></s><s class="p" style="height:18px"></s><s class="p" style="height:23px"></s><s class="p" style="height:14px"></s><s class="p" style="height:20px"></s><s class="p" style="height:9px"></s><s class="p" style="height:16px"></s><s style="height:24px"></s><s style="height:12px"></s><s style="height:18px"></s><s style="height:7px"></s><s style="height:15px"></s><s style="height:21px"></s><s style="height:11px"></s><s style="height:17px"></s><s style="height:9px"></s><s style="height:13px"></s><s style="height:19px"></s><s style="height:8px"></s><s style="height:6px"></s>
+          <span class="th" style="left:78px"></span></div><div class="vt">0:09</div></div>
+        <div style="width:40px;height:28px;border-radius:14px;background:#F5F5F526;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700">1,5×</div>
+      </div><span class="tm">10:33 <i data-i="checkmark-done"></i></span></div>
+  </div>
+  <div class="composer"><span class="plus"><i data-i="add"></i></span><span class="in">Mensaje…</span><span class="mic"><i data-i="mic"></i></span></div>
+</section>
+
+<!-- 3. Grabando nota de voz -->
+<section class="screen" id="03-nota-de-voz">
+  <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+  <div class="chat-h">
+    <span class="circle-btn"><i data-i="chevron-back"></i></span>
+    <div class="t"><b>Lucía Fernández</b><span>en línea</span></div>
+    <img class="av" src="../../../app/assets/avatars/avatar-11.png" style="width:40px;height:40px"/>
+  </div>
+  <div class="msgs">
+    <div class="day">Hoy</div>
+    <div class="b in">¡Hola! Vi tu post del meetup de Rosario, ¿vas a ir? 🙌<span class="tm">18:02</span></div>
+    <div class="b out">Sí, ya lo guardé en Eventos. Me avisa una hora antes 😄<span class="tm">18:04 <i data-i="checkmark-done"></i></span></div>
+    <div class="b in">Genial. ¿Me pasás la dirección?<span class="tm">18:05</span></div>
+    <div class="b out" style="padding:4px">
+      <div class="lp" style="margin:0;background:#12121266"><div class="im" style="height:110px;background-image:url(../../../app/assets/login-bg.jpg);background-position:top"></div><div class="tx"><div class="d">programadoresargentina.com</div><div class="ti">Meetup IT Rosario · Sáb 14 dic, 18:00 hs</div></div></div>
+      <span class="tm" style="margin-right:6px">18:06 <i data-i="checkmark-done"></i></span></div>
+  </div>
+  <div class="lockpill"><i data-i="lock-open-outline"></i><i data-i="chevron-up" class="muted" style="font-size:14px"></i></div>
+  <div class="composer" style="padding-bottom:22px">
+    <div class="rec"><i data-i="mic" style="color:var(--red);font-size:19px"></i><b style="font-weight:500">0:07</b><span class="hint"><i data-i="chevron-back" style="font-size:14px"></i> Deslizá para cancelar</span></div>
+    <span class="bigmic"><i data-i="mic"></i></span>
+  </div>
+</section>
+
+<!-- 4. Eventos (semana) -->
+<section class="screen" id="04-eventos">
+  <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+  <div class="ev-top"><h2>Diciembre <i data-i="caret-down" style="font-size:14px"></i></h2><div class="pillgroup"><span><i data-i="search"></i></span><span><i data-i="today-outline"></i></span></div></div>
+  <div class="modes"><span>Día</span><span class="on">Semana</span><span>Mes</span></div>
+  <div class="evcard" style="background-image:url(../../../app/assets/login-bg.jpg)">
+    <div class="top"><span class="gchip"><i data-i="time-outline"></i>2d 6h 15m</span><span class="gchip" style="width:30px;padding:0;justify-content:center"><i data-i="bookmark"></i></span></div>
+    <div class="bot"><h4>Meetup IT Rosario: IA en producción</h4><div class="m"><span>Distrito Siete, Rosario</span><span>14 de dic, 18:00 hs</span></div></div>
+  </div>
+  <div class="evcard" style="background-image:url(../../../app/assets/default-cover.jpg);height:250px">
+    <div class="top"><span class="gchip"><i data-i="time-outline"></i>4d 2h 40m</span></div>
+    <div class="bot"><h4>Workshop online: Testing en React</h4><div class="m"><span>Online</span><span>16 de dic, 19:00 hs</span></div></div>
+  </div>
+  <span class="fab"><i data-i="add"></i></span>
+  <div class="tabbar"><div class="bar"><div class="item"><i data-i="home-outline"></i>Muro</div><div class="item on"><i data-i="calendar"></i>Eventos</div></div><div class="me"><img class="av" src="../../../app/assets/avatars/avatar-03.png" style="width:44px;height:44px"/></div></div>
+</section>
+
+<!-- 5. Detalle de evento -->
+<section class="screen" id="05-detalle-evento">
+  <div class="hero" style="background-image:url(../../../app/assets/login-bg.jpg)">
+    <div class="bar"><span class="glass"><i data-i="chevron-back"></i></span><span class="glass"><i data-i="share-outline"></i></span></div>
+    <div class="chips"><span class="gchip" style="height:32px"><i data-i="time-outline"></i>Empieza en 2d 6h 15m</span><span class="datechip" style="background:var(--event)"><i data-i="calendar"></i>SÁB 14 DIC</span></div>
+  </div>
+  <div class="dbody">
+    <h1>Meetup IT Rosario: IA en producción</h1>
+    <div class="dmeta"><span><i data-i="location-outline"></i>Distrito Siete · Santa Fe</span><span><i data-i="time-outline"></i>18:00 – 21:00 hs</span></div>
+    <div class="social">
+      <div class="stack"><img src="../../../app/assets/avatars/avatar-03.png"/><img src="../../../app/assets/avatars/avatar-11.png"/><img src="../../../app/assets/avatars/avatar-09.png"/><img src="../../../app/assets/avatars/avatar-12.png"/><img src="../../../app/assets/avatars/avatar-05.png"/><span class="more">+38</span></div>
+      <span style="font-size:13.5px;font-weight:500;flex:1">Vos, Lucía (lo seguís) y 41 más lo guardaron</span>
+    </div>
+    <div class="dtabs"><span class="on">Detalles</span><span>Guardaron · 43</span></div>
+    <div class="dsec">Sobre el evento <span class="tchip" style="background:#66B48A26;color:var(--event)">Presencial</span></div>
+    <div class="ddesc">Charlas cortas sobre cómo llevar modelos de IA a producción: costos, evaluación y casos reales de equipos argentinos. Después, networking y pizza.</div>
+  </div>
+  <div class="ctabar"><span class="cta" style="background:var(--hover)"><i data-i="link-outline"></i>Abrir link</span><span class="cta" style="background:var(--hover)"><i data-i="bookmark"></i>Guardado</span></div>
+</section>
+
+<!-- 6. Perfil -->
+<section class="screen" id="06-perfil">
+  <div class="cover" style="background-image:url(../../../app/assets/default-cover.jpg)">
+    <div class="bar"><span class="glass"><i data-i="share-outline"></i></span><span class="glass"><i data-i="log-out-outline"></i></span></div>
+  </div>
+  <img class="pav" src="../../../app/assets/avatars/avatar-03.png"/>
+  <span class="actbtn">Editar</span>
+  <div class="pbody">
+    <h1>Juan Martínez <span class="lvl"><i data-i="flash"></i>Nivel 7</span></h1>
+    <div class="muted" style="font-size:14px;margin-top:2px">@juanmartinez · Backend Developer · Mendoza</div>
+    <div class="stats"><span><b>182</b> Siguiendo</span><span><b>1.204</b> Seguidores</span><span><b>36</b> Posts</span></div>
+    <div class="bio">Node, Go y mucho café ☕ Organizo meetups en Mendoza. Siempre con ganas de ayudar a quien arranca.</div>
+  </div>
+  <div class="ptabs"><span class="on">Posts</span><span>Fotos</span><span>Actividad</span><span>Info</span></div>
+  <div class="bento" style="margin-top:12px">
+    <div style="font-size:16px;color:var(--muted);height:40px">Escribile a la comunidad…</div>
+    <div class="row"><span class="chip"><i data-i="sparkles"></i>Nuevo post</span><span style="flex:1"></span><span class="row" style="gap:8px"><span class="mini"><i data-i="image-outline"></i></span><span class="mini"><i data-i="camera-outline"></i></span></span></div>
+  </div>
+  <div class="tabbar"><div class="bar"><div class="item"><i data-i="home-outline"></i>Muro</div><div class="item"><i data-i="calendar-outline"></i>Eventos</div></div><div class="me" style="background:var(--text)"><img class="av" src="../../../app/assets/avatars/avatar-03.png" style="width:44px;height:44px"/></div></div>
+</section>
+
+<!-- 7. Todos los chats -->
+<section class="screen" id="07-todos-los-chats">
+  <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+  <div class="ph"><span class="circle-btn" style="width:44px;height:44px"><i data-i="chevron-back"></i></span><h1>Chats</h1><span class="circle-btn" style="width:44px;height:44px"><i data-i="search"></i></span></div>
+  <div class="feat">
+    <div class="hd"><span class="ic"><img class="av" src="../../../app/assets/avatars/avatar-07.png" style="width:48px;height:48px"/></span><b>Frontend Argentina</b><span class="star"><i data-i="star"></i></span></div>
+    <div class="msg"><img class="av" src="../../../app/assets/avatars/avatar-09.png" style="width:42px;height:42px"/>
+      <div class="pl"><span>Hoy a las 19 hacemos el live</span><span>coding de React 20, ¿se suman?</span><span>Dejo el link en el grupo 🚀</span></div></div>
+    <div class="ft"><span class="fp"><span class="st"><img src="../../../app/assets/avatars/avatar-11.png"/><img src="../../../app/assets/avatars/avatar-12.png"/><img src="../../../app/assets/avatars/avatar-05.png"/></span>5m<span class="ur">8</span></span><span class="fp"><span class="ico"><i data-i="people-outline"></i></span>Público</span></div>
+  </div>
+  <div class="lc"><img class="av" src="../../../app/assets/avatars/avatar-11.png" style="width:52px;height:52px"/><div class="tt"><b>Lucía Fernández</b><span><i data-i="time-outline"></i>12m<span class="ur">2</span></span></div><span class="kic"><i data-i="person-outline"></i></span><span class="klb">Directo</span></div>
+  <div class="lc"><img class="av" src="../../../app/assets/avatars/avatar-05.png" style="width:52px;height:52px"/><div class="tt"><b>Devs Córdoba</b><span><i data-i="time-outline"></i>1h</span></div><span class="kic"><i data-i="lock-closed-outline"></i></span><span class="klb">Privado</span></div>
+  <div class="lc"><img class="av" src="../../../app/assets/avatars/avatar-14.png" style="width:52px;height:52px"/><div class="tt"><b>Data &amp; IA</b><span><i data-i="time-outline"></i>3h</span></div><span class="kic"><i data-i="people-outline"></i></span><span class="klb">Público</span></div>
+</section>
+
+<!-- 8. Notificaciones -->
+<section class="screen" id="08-notificaciones">
+  <div class="status"><span>9:41</span><span class="ic"><i data-i="wifi"></i><i data-i="cellular"></i><i data-i="battery-full"></i></span></div>
+  <div class="ph"><span class="circle-btn" style="width:44px;height:44px"><i data-i="chevron-back"></i></span><h1>Notificaciones</h1><span class="circle-btn" style="width:44px;height:44px"><i data-i="checkmark-done"></i></span></div>
+  <div class="nchips"><span class="on">Todas</span><span>Sin leer <span class="rc">4</span></span></div>
+  <div class="ngroup"><h5>Hoy</h5><div class="ncard">
+    <div class="nrow"><span class="nic" style="background:#75AADB26;color:var(--celeste)"><i data-i="person-add"></i></span><div class="tx"><b>Sofía Ruiz empezó a seguirte</b><span>@sofiaruiz · Tocá para ver su perfil</span></div><div class="tm">5 min<span class="dot"></span></div></div>
+    <div class="nrow"><span class="nic" style="background:#4C8DF626;color:var(--blue)"><i data-i="at"></i></span><div class="tx"><b>Lucía te mencionó en un post</b><span>¡Conseguí mi primer laburo como dev React! Gracias @juanmartinez…</span></div><div class="tm">12 min<span class="dot"></span></div></div>
+    <div class="nrow"><span class="nic" style="background:#66B48A26;color:var(--event)"><i data-i="calendar"></i></span><div class="tx"><b>Meetup IT Rosario empieza en 1 hora</b><span>Distrito Siete, Rosario · 18:00 hs</span></div><div class="tm">1 h<span class="dot"></span></div></div>
+  </div></div>
+  <div class="ngroup"><h5>Ayer</h5><div class="ncard">
+    <div class="nrow"><span class="nic" style="background:#F28C3826;color:var(--orange)"><i data-i="newspaper"></i></span><div class="tx"><b>Nuevo post de Martín Benítez</b><span>Armé una guía para preparar entrevistas técnicas…</span></div><div class="tm">ayer</div></div>
+    <div class="nrow"><span class="nic" style="background:#4C8DF626;color:var(--blue)"><i data-i="at"></i></span><div class="tx"><b>Martín te mencionó en un comentario</b><span>@juanmartinez vos que usás Go, ¿qué opinás?</span></div><div class="tm">ayer</div></div>
+  </div></div>
+</section>
+
+<!-- Gráfico de funciones 1024×500 (se renderiza a scale 1) -->
+<section id="feature-graphic" style="width:1024px;height:500px;position:relative;overflow:hidden;background:#181818;flex:none">
+  <div style="position:absolute;inset:0;background:url(../../../app/assets/login-bg.jpg) center 20% / cover;opacity:.9"></div>
+  <div style="position:absolute;inset:0;background:linear-gradient(90deg,#181818 0%,#181818E6 38%,#18181800 75%)"></div>
+  <div style="position:absolute;left:72px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:18px">
+    <img src="../../../app/assets/logo-white.png" style="width:84px;height:84px"/>
+    <div style="font-size:64px;font-weight:700;letter-spacing:-1.5px;line-height:1">IT Argentina</div>
+    <div style="font-size:26px;line-height:34px;color:#F5F5F5CC;max-width:470px">Chats, eventos y el muro de la comunidad IT del país.</div>
+  </div>
+</section>
+
+</body>
+</html>

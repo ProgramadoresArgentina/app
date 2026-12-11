@@ -451,7 +451,7 @@ export function ReactionAura({
 
 const styles = StyleSheet.create({
   aura: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 20,
     overflow: 'hidden',
     opacity: 0.5, // sutil: el texto del mensaje sigue siendo lo principal

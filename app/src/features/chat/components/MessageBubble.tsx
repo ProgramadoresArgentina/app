@@ -19,6 +19,7 @@ import { format } from 'date-fns';
 
 import { Body, Button, Input } from '@/components/ui';
 import { useMediaUrl } from '@/lib/media';
+import { Skeleton } from '@/components/Effects';
 import { supabase } from '@/lib/supabase';
 import { deleteFailed, retryMessage } from '@/lib/sendQueue';
 import { useSession } from '@/stores/session';
@@ -156,6 +157,23 @@ function ShareCard({ share }: { share: ShareContent }) {
 }
 
 /** Cuerpo del mensaje con @menciones resaltadas y URLs tapeables. */
+function AttachmentPlaceholder({ type }: { type: string }) {
+  if (type === 'audio') {
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2), minWidth: 220, paddingVertical: spacing(1) }}>
+        <Skeleton style={{ width: 38, height: 38, borderRadius: 19 }} />
+        <Skeleton style={{ flex: 1, height: 22, borderRadius: 6 }} />
+      </View>
+    );
+  }
+  if (type === 'file') return <Skeleton style={{ width: 240, height: 70, borderRadius: 14 }} />;
+  return (
+    <View style={{ width: 240, height: 180, borderRadius: 14, overflow: 'hidden' }}>
+      <Skeleton style={{ flex: 1 }} />
+    </View>
+  );
+}
+
 function MessageBody({ body, mine }: { body: string; mine: boolean }) {
   const t = useTheme();
   const router = useRouter();
@@ -722,7 +740,7 @@ export function MessageBubble({
         style={{
           maxWidth: '80%',
           minWidth: isSticker ? undefined : 80,
-          backgroundColor: isSticker ? 'transparent' : (isMine ? '#134D37' : '#1E2B32'),
+          backgroundColor: isSticker ? 'transparent' : (isMine ? t.colors.bubbleMine : t.colors.bubbleOther),
           borderRadius: isSticker ? 0 : 20,
           borderTopRightRadius: isSticker ? 0 : (isMine ? 5 : 20),
           borderTopLeftRadius: isSticker ? 0 : (isMine ? 20 : 5),
@@ -740,7 +758,7 @@ export function MessageBubble({
           <View
             pointerEvents="none"
             style={{
-              ...StyleSheet.absoluteFillObject,
+              ...StyleSheet.absoluteFill,
               backgroundColor: 'rgba(255,255,255,0.18)',
               borderRadius: 20,
               borderTopRightRadius: isMine ? 5 : 20,
@@ -757,9 +775,6 @@ export function MessageBubble({
               <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: senderColor(message.sender_id) }}>
                 {message.sender.display_name}
               </Text>
-              {message.sender.looking_for_work ? (
-                <Ionicons name="briefcase" size={11} color="#4CAF50" accessibilityLabel="Buscando trabajo" />
-              ) : null}
               {message.sender.province ? (
                 <Text style={{
                   fontFamily: fonts.bodyMedium,
@@ -822,7 +837,15 @@ export function MessageBubble({
         ) : (
           <>
             {voiceAttachment ? (
-              <VoiceNote attachment={voiceAttachment} />
+              <VoiceNote
+                attachment={voiceAttachment}
+                senderName={message.sender?.display_name ?? 'Nota de voz'}
+                senderAvatarKey={message.sender?.avatar_key}
+              />
+            ) : (message.attachments ?? []).length === 0 &&
+              ['image', 'video', 'audio', 'file'].includes(message.type) ? (
+              // El mensaje llegó antes que su adjunto: esqueleto del tamaño típico.
+              <AttachmentPlaceholder type={message.type} />
             ) : (
               (message.attachments ?? []).map((a) => (
                 <AttachmentView key={a.id} attachment={a} message={message} />

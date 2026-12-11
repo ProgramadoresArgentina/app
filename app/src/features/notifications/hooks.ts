@@ -6,7 +6,7 @@ import { useSession } from '@/stores/session';
 
 export interface AppNotification {
   id: string;
-  type: 'event_reminder' | 'job_match' | 'job_broadcast';
+  type: 'event_reminder' | 'job_match' | 'job_broadcast' | 'post' | 'mention' | 'follow';
   title: string;
   body: string | null;
   url: string | null;

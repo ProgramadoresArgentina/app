@@ -11,7 +11,6 @@ import { Image } from 'expo-image';
 import { Body, Centered, ErrorBanner } from '@/components/ui';
 import { CoinLoader } from '@/components/CoinLoader';
 import { HeaderActionButton, PageHeader } from '@/components/PageHeader';
-import { GlobalHeaderActions } from '@/components/GlobalHeaderActions';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { DaySeparator } from '@/features/chat/components/DaySeparator';
 import { Ionicons } from '@expo/vector-icons';
@@ -122,7 +121,6 @@ export default function PostsScreen() {
                 onPress={() => router.push('/post/new')}
               />
             ) : null}
-            <GlobalHeaderActions />
           </>
         }
       />

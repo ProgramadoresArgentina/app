@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { LogBox, Platform } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 
@@ -23,8 +23,11 @@ import { Inter_400Regular, Inter_500Medium, Inter_700Bold } from '@expo-google-f
 import { Silkscreen_400Regular } from '@expo-google-fonts/silkscreen';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { preloadCoin } from '@/components/CoinLoader';
+import { ToastHost } from '@/components/Toast';
+import { PickerLoadingHost } from '@/components/PickerLoading';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { registerForPushNotifications, setupNotificationHandlers } from '@/lib/push';
 import { supabase } from '@/lib/supabase';
@@ -35,9 +38,14 @@ import type { Profile } from '@/lib/types';
 
 SplashScreen.preventAutoHideAsync();
 
+/** Link a un post abierto sin sesión: se abre recién después de loguearse. */
+let pendingDeepLink: string | null = null;
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { session, profile, loading, setSession, setProfile, setLoading } = useSession();
   const segments = useSegments();
+  const pathname = usePathname();
+  const ensuring = useRef(false);
   const router = useRouter();
 
   useNotificationsRealtime();
@@ -61,22 +69,31 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       setLoading(false);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, newSession) => {
+    // IMPORTANTE: el callback NO puede ser async ni esperar llamadas a supabase.
+    // supabase-js lo ejecuta con el lock de auth tomado (al refrescar el token,
+    // al canjear el code de OAuth, etc.) y cualquier query adentro espera ese
+    // mismo lock → deadlock: todas las requests quedan colgadas para siempre
+    // (síntoma: la app se queda cargando). Por eso el trabajo va en un setTimeout.
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession);
-      if (newSession) {
-        const { data: p } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', newSession.user.id)
-          .maybeSingle();
-        setProfile((p as Profile) ?? null);
-        queryClient.invalidateQueries({ queryKey: queryKeys.myProfile });
-        // Registrar token push cada vez que hay sesión nueva.
-        void registerForPushNotifications();
-      } else {
-        setProfile(null);
-        queryClient.clear();
-      }
+      setTimeout(() => {
+        void (async () => {
+          if (newSession) {
+            const { data: p } = await supabase
+              .from('profiles')
+              .select('*')
+              .eq('id', newSession.user.id)
+              .maybeSingle();
+            setProfile((p as Profile) ?? null);
+            queryClient.invalidateQueries({ queryKey: queryKeys.myProfile });
+            // Registrar token push cada vez que hay sesión nueva.
+            void registerForPushNotifications();
+          } else {
+            setProfile(null);
+            queryClient.clear();
+          }
+        })();
+      }, 0);
     });
     return () => sub.subscription.unsubscribe();
   }, [setLoading, setProfile, setSession]);
@@ -84,16 +101,31 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === '(auth)';
-    const inOnboarding = segments[0] === 'onboarding';
 
     if (!session && !inAuth) {
+      // Entraste por un link a un post (compartido) sin sesión: lo guardamos para después del login.
+      if (/^\/(wall|user|events)\/[0-9a-f-]{36}$/i.test(pathname)) pendingDeepLink = pathname;
       router.replace('/(auth)/login');
-    } else if (session && !profile && !inOnboarding) {
-      router.replace('/onboarding');
-    } else if (session && profile && (inAuth || inOnboarding)) {
+    } else if (session && !profile) {
+      // Sin onboarding: el perfil lo crea la base al registrarse; si por algo
+      // no está, lo pedimos/creamos acá y seguimos.
+      if (ensuring.current) return;
+      ensuring.current = true;
+      void supabase
+        .rpc('ensure_my_profile')
+        .then(({ data, error }) => {
+          if (!error && data) setProfile(data as Profile);
+        })
+        .then(() => {
+          ensuring.current = false;
+        });
+    } else if (session && profile && inAuth) {
       router.replace('/(tabs)/chats');
+      const target = pendingDeepLink;
+      pendingDeepLink = null;
+      if (target) setTimeout(() => router.push(target as never), 0);
     }
-  }, [loading, session, profile, segments, router]);
+  }, [loading, session, profile, segments, pathname, router]);
 
   return <>{children}</>;
 }
@@ -122,6 +154,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
       <QueryClientProvider client={queryClient}>
         <AuthGate>
           <StatusBar style={t.dark ? 'light' : 'dark'} />
@@ -135,11 +168,13 @@ export default function RootLayout() {
           >
             <Stack.Screen name="(auth)" options={{ headerShown: false, title: '' }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false, title: '' }} />
-            <Stack.Screen name="onboarding" options={{ headerShown: false, title: '' }} />
             <Stack.Screen name="chat/[id]/index" options={{ headerShown: false, title: '' }} />
           </Stack>
+          <PickerLoadingHost />
+          <ToastHost />
         </AuthGate>
       </QueryClientProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

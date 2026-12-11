@@ -1,62 +1,132 @@
 /**
- * Detalle de un evento: hero con el mismo lenguaje visual de la card
- * (gradiente electric-blue + blobs), descripción completa, link y la
- * lista completa de quiénes lo guardaron.
+ * Detalle de un evento: portada a sangre con botones de vidrio flotantes
+ * (volver / compartir / eliminar) y chip de fecha, título con lugar y
+ * horario, fila social (quiénes lo guardaron, priorizando gente que seguís),
+ * pestañas Detalles / Guardaron y barra inferior con "Abrir link" +
+ * "Guardar".
  */
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { LinearGradient } from 'expo-linear-gradient';
 
-import { Body, Centered, ErrorBanner } from '@/components/ui';
-import { CoinLoader } from '@/components/CoinLoader';
-import { BackButton, PageHeader } from '@/components/PageHeader';
+import * as Clipboard from 'expo-clipboard';
+import { ErrorBanner } from '@/components/ui';
+import { showToast } from '@/components/Toast';
+import { Skeleton } from '@/components/Effects';
+import { useMediaUrl } from '@/lib/media';
+import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { UserRow } from '@/features/community/components/UserRow';
-import { ShareToChatSheet } from '@/features/chat/components/ShareToChatSheet';
+import { GlassButton } from '@/features/community/components/ProfileView';
+import { eventColor, useEventCountdown } from '@/features/events/components/EventsScreen';
+import { useFollowingIds } from '@/features/social/hooks';
 import { useSession } from '@/stores/session';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, palette, softUI, spacing } from '@/theme';
 import {
   useDeleteEvent,
   useEvent,
   useEventSavers,
   useMyRsvps,
   useToggleRsvp,
+  shareEvent,
+  type EventSaver,
 } from '@/features/events/hooks';
 
-const EVENT_GRADIENTS: [string, string][] = [
-  ['#155EEF', '#1849A9'],
-  ['#2E5CFF', '#7B2FF7'],
-  ['#0B84FF', '#0047AB'],
-  ['#3A6FF7', '#6C3FE0'],
-  ['#1471FF', '#2542C8'],
-];
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+type Tab = 'info' | 'saved';
 
-function eventGradient(id: string): [string, string] {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return EVENT_GRADIENTS[h % EVENT_GRADIENTS.length] ?? EVENT_GRADIENTS[0]!;
+const HERO_H = 300;
+/** Portada por defecto de los eventos sin foto (la ilustración del login). */
+const DEFAULT_EVENT_COVER = require('../../assets/login-bg.jpg');
+const STACK_AVATAR = 34;
+
+/** Rango horario: "19:00 – 21:00 hs" o "19:00 hs". */
+function timeLabel(startsAt: string, endsAt: string | null): string {
+  const s = format(new Date(startsAt), 'HH:mm');
+  return endsAt ? `${s} – ${format(new Date(endsAt), 'HH:mm')} hs` : `${s} hs`;
 }
 
-function eventShareBody(event: { title: string; starts_at: string; is_online: boolean; province: string | null; location: string | null; link: string | null; id: string }): string {
-  const starts = new Date(event.starts_at);
-  const lines = [
-    `📅 ${event.title}`,
-    `🗓 ${format(starts, "EEEE d 'de' MMMM, HH:mm 'hs'", { locale: es })}`,
-    event.is_online
-      ? '📍 Online'
-      : `📍 ${[event.province, event.location].filter(Boolean).join(' · ') || 'Presencial'}`,
-  ];
-  if (event.link) lines.push(event.link);
-  lines.push('paapp://events');
-  return lines.join('\n');
+function firstName(u: EventSaver): string {
+  return (u.display_name || u.username).split(' ')[0] ?? u.username;
+}
+
+const STACK_MAX = 5;
+
+/**
+ * Texto de la fila social. `list` viene ordenada: vos primero (si lo
+ * guardaste), después la gente que seguís y el resto.
+ */
+function socialLine(list: EventSaver[], meId: string | undefined, followed: Set<string>): string {
+  const meSaved = list.some((u) => u.id === meId);
+  const others = list.filter((u) => u.id !== meId);
+  const name = (u: EventSaver) => (followed.has(u.id) ? `${firstName(u)} (lo seguís)` : firstName(u));
+  if (others.length === 0) return 'Lo guardaste vos';
+  if (others.length === 1) return meSaved ? `Vos y ${name(others[0]!)} lo guardaron` : `${name(others[0]!)} lo guardó`;
+  const shown = (meSaved ? ['Vos'] : []).concat(others.slice(0, meSaved ? 1 : 2).map(name));
+  const rest = list.length - shown.length;
+  return `${shown.join(', ')} y ${rest} ${rest === 1 ? 'persona más' : 'más'} lo guardaron`;
+}
+
+/** Badge con la cuenta regresiva (días, horas, minutos) hasta que empieza. */
+function Countdown({ startsAt, endsAt }: { startsAt: string; endsAt: string | null }) {
+  const c = useEventCountdown(startsAt, endsAt);
+  return (
+    <View
+      style={[styles.glassChip, c.state === 'live' && { backgroundColor: palette.rojo }]}
+      accessibilityLabel={c.state === 'upcoming' ? `Empieza en ${c.label}` : c.label}
+    >
+      <Ionicons name={c.state === 'live' ? 'radio-outline' : 'time-outline'} size={13} color={softUI.textPrimary} />
+      <Text style={styles.glassChipText}>{c.state === 'upcoming' ? `Empieza en ${c.label}` : c.label}</Text>
+    </View>
+  );
+}
+
+function InfoRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  action,
+  color = softUI.textPrimary,
+}: {
+  icon: IconName;
+  title: string;
+  subtitle?: string;
+  onPress?: () => void;
+  /** Botón a la derecha (p. ej. "Copiar"). */
+  action?: React.ReactNode;
+  color?: string;
+}) {
+  const content = (
+    <View style={styles.infoRow}>
+      <View style={styles.infoIcon}>
+        <Ionicons name={icon} size={18} color={color} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.infoTitle, onPress && { color }]} numberOfLines={2}>{title}</Text>
+        {subtitle ? <Text style={styles.infoSub} numberOfLines={1}>{subtitle}</Text> : null}
+      </View>
+      {onPress ? <Ionicons name="open-outline" size={16} color={softUI.textSecondary} /> : null}
+      {action}
+    </View>
+  );
+  return onPress ? (
+    <Pressable accessibilityRole="link" onPress={onPress} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+      {content}
+    </Pressable>
+  ) : (
+    content
+  );
 }
 
 export default function EventDetailScreen() {
-  const t = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const userId = useSession((s) => s.session?.user.id);
 
@@ -65,203 +135,608 @@ export default function EventDetailScreen() {
   const toggleRsvp = useToggleRsvp();
   const deleteEvent = useDeleteEvent();
   const savers = useEventSavers(useMemo(() => (id ? [id] : []), [id]));
-  const [shareOpen, setShareOpen] = useState(false);
+  const followingIds = useFollowingIds();
+  const cover = useMediaUrl(event.data?.cover_key);
+  const [coverLoaded, setCoverLoaded] = useState(false);
+  const [tab, setTab] = useState<Tab>('info');
 
+  const e = event.data;
   const isSaved = (rsvpsQuery.data ?? []).some((r) => r.event_id === id && r.notify);
-  const isOwner = !!event.data && event.data.created_by === userId;
-  const list = savers.data?.get(id ?? '') ?? [];
+  const isOwner = !!e && e.created_by === userId;
+
+  // Guardaron: vos primero, después la gente que seguís y el resto.
+  const { list, followed, followingSet } = useMemo(() => {
+    const all = savers.data?.get(id ?? '') ?? [];
+    const following = new Set(followingIds.data ?? []);
+    const me = all.filter((u) => u.id === userId);
+    const f = all.filter((u) => u.id !== userId && following.has(u.id));
+    const rest = all.filter((u) => u.id !== userId && !following.has(u.id));
+    return { list: [...me, ...f, ...rest], followed: f, followingSet: following };
+  }, [savers.data, id, followingIds.data, userId]);
+  const social = list.length ? socialLine(list, userId, followingSet) : null;
 
   const confirmDelete = () => {
-    if (!event.data) return;
-    Alert.alert(
-      'Eliminar evento',
-      `¿Eliminar "${event.data.title}"? Esta acción no se puede deshacer.`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: () => deleteEvent.mutate(event.data!.id, { onSuccess: () => router.back() }),
-        },
-      ]
-    );
+    if (!e) return;
+    Alert.alert('Eliminar evento', `¿Eliminar "${e.title}"? Esta acción no se puede deshacer.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: () => deleteEvent.mutate(e.id, { onSuccess: () => router.back() }),
+      },
+    ]);
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-      <Stack.Screen options={{ headerShown: false }} />
-      <BackButton onPress={() => router.back()} />
-      <PageHeader
-        rightActions={
-          event.data ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Más opciones"
-              onPress={() => {
-                const buttons: Array<{ text: string; style?: 'default' | 'destructive' | 'cancel'; onPress?: () => void }> = [
-                  { text: 'Compartir en un chat', onPress: () => setShareOpen(true) },
-                ];
-                if (isOwner) buttons.push({ text: 'Eliminar evento', style: 'destructive', onPress: confirmDelete });
-                buttons.push({ text: 'Cancelar', style: 'cancel' });
-                Alert.alert(event.data!.title, undefined, buttons);
-              }}
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
-                backgroundColor: 'rgba(255,255,255,0.14)',
-                borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.22)',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Ionicons name="ellipsis-vertical" size={17} color="#fff" />
-            </Pressable>
-          ) : undefined
-        }
-      />
-
-      {event.isLoading ? (
-        <Centered>
-          <CoinLoader size={90} />
-          <Body muted>Cargando evento…</Body>
-        </Centered>
-      ) : event.isError || !event.data ? (
-        <ErrorBanner message="No pudimos cargar este evento." onRetry={() => event.refetch()} />
-      ) : (
-        <ScrollView contentContainerStyle={{ padding: spacing(4), gap: spacing(4), paddingBottom: spacing(10) }}>
-          <EventHero
-            event={event.data}
-            isSaved={isSaved}
-            onToggleSave={() => toggleRsvp.mutate({ eventId: event.data!.id, notify: !isSaved })}
-            savedTotal={list.length}
-          />
-
-          {event.data.description ? (
-            <View style={{ gap: spacing(1.5) }}>
-              <SectionLabel>Descripción</SectionLabel>
-              <Text style={{ fontFamily: fonts.body, fontSize: 14.5, lineHeight: 21, color: t.colors.text }}>
-                {event.data.description}
-              </Text>
-            </View>
-          ) : null}
-
-          {event.data.is_online && event.data.link ? (
-            <View style={{ gap: spacing(1.5) }}>
-              <SectionLabel>Link del evento</SectionLabel>
-              <Pressable onPress={() => void Linking.openURL(event.data!.link!)}>
-                <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 14, color: softUI.accent }} numberOfLines={1}>
-                  {event.data.link}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-
-          <View style={{ gap: spacing(1.5) }}>
-            <SectionLabel>{`Guardaron este evento · ${list.length}`}</SectionLabel>
-            {list.length === 0 ? (
-              <Body muted style={{ fontSize: 13.5 }}>Todavía nadie guardó este evento.</Body>
-            ) : (
-              <View style={{ backgroundColor: t.colors.surface, borderRadius: 16, borderWidth: 1, borderColor: softUI.borderSoft }}>
-                {list.map((s) => (
-                  <UserRow
-                    key={s.id}
-                    user={s}
-                    onPress={() => router.push(`/user/${s.id}`)}
-                    accessibilityLabel={`Ver perfil de ${s.display_name}`}
-                  />
-                ))}
-              </View>
-            )}
-          </View>
-        </ScrollView>
-      )}
-
-      {event.data ? (
-        <ShareToChatSheet
-          visible={shareOpen}
-          onClose={() => setShareOpen(false)}
-          body={eventShareBody(event.data)}
-        />
+  const topBar = (
+    <View style={[styles.topBar, { top: insets.top + spacing(2) }]}>
+      <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={() => router.back()} />
+      <View style={{ flex: 1 }} />
+      {e ? (
+        <View style={{ flexDirection: 'row', gap: spacing(2) }}>
+          <GlassButton icon="share-outline" accessibilityLabel="Compartir evento" onPress={() => void shareEvent(e)} />
+          {isOwner ? <GlassButton icon="trash-outline" accessibilityLabel="Eliminar evento" onPress={confirmDelete} /> : null}
+        </View>
       ) : null}
     </View>
   );
-}
 
-function SectionLabel({ children }: { children: string }) {
-  const t = useTheme();
-  return (
-    <Text style={{ fontFamily: fonts.pixel, fontSize: 9, color: t.colors.textMuted, textTransform: 'uppercase', letterSpacing: 1 }}>
-      {children}
-    </Text>
-  );
-}
-
-function EventHero({
-  event,
-  isSaved,
-  onToggleSave,
-  savedTotal,
-}: {
-  event: { id: string; title: string; starts_at: string; is_online: boolean; province: string | null; location: string | null };
-  isSaved: boolean;
-  onToggleSave: () => void;
-  savedTotal: number;
-}) {
-  const starts = new Date(event.starts_at);
-  const [gTop, gBottom] = eventGradient(event.id);
-  return (
-    <View style={{ borderRadius: 24, overflow: 'hidden' }}>
-      <LinearGradient colors={[gTop, gBottom]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: spacing(4.5), gap: spacing(3) }}>
-        <View pointerEvents="none" style={{ position: 'absolute', width: 200, height: 200, borderRadius: 100, backgroundColor: 'rgba(255,255,255,0.07)', top: -80, right: -60 }} />
-        <View pointerEvents="none" style={{ position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(255,255,255,0.06)', bottom: -50, left: -30 }} />
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2) }}>
-          <View style={{ backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 12, paddingHorizontal: spacing(2.5), paddingVertical: spacing(1.5), alignItems: 'center', minWidth: 48 }}>
-            <Text style={{ fontFamily: fonts.display, fontSize: 17, color: '#fff', lineHeight: 19 }}>{format(starts, 'd')}</Text>
-            <Text style={{ fontFamily: fonts.pixel, fontSize: 8, color: 'rgba(255,255,255,0.85)' }}>{format(starts, 'HH:mm')}</Text>
+  if (event.isLoading || event.isError || !e) {
+    return (
+      <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        {event.isLoading ? (
+          <View style={{ gap: spacing(4) }}>
+            <Skeleton style={[styles.hero, { height: HERO_H + insets.top }]} />
+            <View style={{ paddingHorizontal: spacing(5), gap: spacing(3) }}>
+              <Skeleton style={{ height: 30, width: '75%', borderRadius: 8 }} />
+              <Skeleton style={{ height: 16, width: '50%', borderRadius: 6 }} />
+              <Skeleton style={{ height: 40, width: '65%', borderRadius: 20 }} />
+            </View>
           </View>
-          <Text style={{ fontFamily: fonts.body, fontSize: 13, color: 'rgba(255,255,255,0.85)', flex: 1 }}>
-            {format(starts, "EEEE d 'de' MMMM", { locale: es })}
-          </Text>
+        ) : (
+          <View style={{ paddingTop: insets.top + 70 }}>
+            <ErrorBanner message="No pudimos cargar este evento." onRetry={() => event.refetch()} />
+          </View>
+        )}
+        {topBar}
+      </View>
+    );
+  }
+
+  const color = eventColor(e);
+  const starts = new Date(e.starts_at);
+  const typeColor = e.is_online ? palette.feedAzul : palette.eventoBloque;
+  const place = e.is_online ? 'Online' : [e.location, e.province].filter(Boolean).join(' · ') || 'Presencial';
+  // Hasta 5 avatares apilados; el 6º círculo dice cuántos más hay.
+  const stack = list.slice(0, STACK_MAX);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 110 }} showsVerticalScrollIndicator={false}>
+        {/* Portada a sangre */}
+        <View style={[styles.hero, { height: HERO_H + insets.top }]}>
+          {e.cover_key ? (
+            <>
+              {!coverLoaded ? <Skeleton style={StyleSheet.absoluteFill} /> : null}
+              {cover.url ? (
+                <Image
+                  source={{ uri: cover.url }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
+                  onLoad={() => setCoverLoaded(true)}
+                />
+              ) : null}
+            </>
+          ) : (
+            <Image source={DEFAULT_EVENT_COVER} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" />
+          )}
+          {/* Sombra arriba para que se lean los botones */}
+          <LinearGradient colors={[`${softUI.bgMain}99`, `${softUI.bgMain}00`]} style={[styles.heroShade, { height: insets.top + 90 }]} />
+
+          <View style={styles.heroChips}>
+            <Countdown startsAt={e.starts_at} endsAt={e.ends_at} />
+            <View style={[styles.dateChip, { backgroundColor: color }]}>
+              <Ionicons name="calendar" size={13} color={softUI.bgMain} />
+              <Text style={styles.dateChipText}>
+                {format(starts, 'EEE d MMM', { locale: es }).replace(/\./g, '').toUpperCase()}
+              </Text>
+            </View>
+          </View>
         </View>
 
-        <Text style={{ fontFamily: fonts.display, fontSize: 22, lineHeight: 27, color: '#fff' }}>
-          {event.title}
-        </Text>
+        <View style={styles.body}>
+          {/* Título + lugar / horario */}
+          <View style={{ gap: spacing(2) }}>
+            <Text style={styles.title}>{e.title}</Text>
+            <View style={styles.metaRow}>
+              <View style={styles.meta}>
+                <Ionicons name={e.is_online ? 'globe-outline' : 'location-outline'} size={14} color={softUI.textSecondary} />
+                <Text style={styles.metaText} numberOfLines={1}>{place}</Text>
+              </View>
+              <View style={styles.meta}>
+                <Ionicons name="time-outline" size={14} color={softUI.textSecondary} />
+                <Text style={styles.metaText}>{timeLabel(e.starts_at, e.ends_at)}</Text>
+              </View>
+            </View>
+          </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Ionicons name={event.is_online ? 'globe-outline' : 'location-outline'} size={13} color="rgba(255,255,255,0.85)" />
-          <Text style={{ fontFamily: fonts.body, fontSize: 13, color: 'rgba(255,255,255,0.85)' }}>
-            {event.is_online ? 'Online' : [event.province, event.location].filter(Boolean).join(' · ') || 'Presencial'}
-          </Text>
+          {/* Fila social: solo si alguien lo guardó */}
+          {social ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${social}. Ver quiénes lo guardaron`}
+              onPress={() => setTab('saved')}
+              style={({ pressed }) => [styles.socialRow, { opacity: pressed ? 0.75 : 1 }]}
+            >
+              <View style={{ flexDirection: 'row' }}>
+                {stack.map((u, i) => (
+                  <View key={u.id} style={[styles.stackItem, i > 0 && { marginLeft: -10 }]}>
+                    <KeyAvatar name={u.display_name} avatarKey={u.avatar_key} size={STACK_AVATAR} />
+                  </View>
+                ))}
+                {list.length > STACK_MAX ? (
+                  <View style={[styles.stackItem, styles.stackMore, { marginLeft: -10 }]}>
+                    <Text style={styles.stackMoreText}>+{list.length - STACK_MAX}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.socialMain, { flex: 1 }]} numberOfLines={2}>{social}</Text>
+            </Pressable>
+          ) : null}
+
+          {/* Pestañas */}
+          <View style={styles.tabs}>
+            {([
+              { key: 'info', label: 'Detalles' },
+              { key: 'saved', label: list.length ? `Guardaron · ${list.length}` : 'Guardaron' },
+            ] as const).map((tb) => {
+              const sel = tab === tb.key;
+              return (
+                <Pressable
+                  key={tb.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: sel }}
+                  onPress={() => setTab(tb.key)}
+                  style={[styles.tab, sel && styles.tabSel]}
+                >
+                  <Text style={[styles.tabText, sel && styles.tabTextSel]}>{tb.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {tab === 'info' ? (
+            <View style={{ gap: spacing(5) }}>
+              <View style={{ gap: spacing(2) }}>
+                <View style={styles.sectionHead}>
+                  <Text style={styles.sectionTitle}>Sobre el evento</Text>
+                  <View style={[styles.typeChip, { backgroundColor: `${typeColor}26` }]}>
+                    <Text style={[styles.typeChipText, { color: typeColor }]}>{e.is_online ? 'Online' : 'Presencial'}</Text>
+                  </View>
+                </View>
+                <Text style={styles.description}>
+                  {e.description?.trim() || 'El organizador no agregó una descripción.'}
+                </Text>
+              </View>
+
+              <View style={{ gap: spacing(2) }}>
+                <Text style={styles.sectionTitle}>Cuándo y dónde</Text>
+                <View style={styles.card}>
+                  <InfoRow
+                    icon="calendar-outline"
+                    title={capitalize(format(starts, "EEEE d 'de' MMMM yyyy", { locale: es }))}
+                    subtitle={timeLabel(e.starts_at, e.ends_at)}
+                  />
+                  <View style={styles.sep} />
+                  <InfoRow
+                    icon={e.is_online ? 'globe-outline' : 'location-outline'}
+                    title={e.is_online ? 'Evento online' : e.location || 'Presencial'}
+                    subtitle={e.is_online ? 'Desde donde quieras' : e.province ?? undefined}
+                    action={
+                      !e.is_online && e.location ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Copiar dirección"
+                          onPress={() => {
+                            void Clipboard.setStringAsync([e.location, e.province].filter(Boolean).join(', '));
+                            showToast({ title: 'Dirección copiada', icon: 'copy-outline' });
+                          }}
+                          hitSlop={6}
+                          style={({ pressed }) => [styles.copyBtn, { opacity: pressed ? 0.7 : 1 }]}
+                        >
+                          <Ionicons name="copy-outline" size={14} color={softUI.textPrimary} />
+                          <Text style={styles.copyBtnText}>Copiar</Text>
+                        </Pressable>
+                      ) : undefined
+                    }
+                  />
+                  {e.link ? (
+                    <>
+                      <View style={styles.sep} />
+                      <InfoRow
+                        icon="link-outline"
+                        title={e.link.replace(/^https?:\/\/(www\.)?/, '')}
+                        subtitle="Abrir link del evento"
+                        color={palette.feedAzul}
+                        onPress={() => void Linking.openURL(e.link!)}
+                      />
+                    </>
+                  ) : null}
+                </View>
+              </View>
+            </View>
+          ) : list.length === 0 ? (
+            <View style={styles.empty}>
+              <Ionicons name="bookmark-outline" size={28} color={softUI.textSecondary} />
+              <Text style={styles.emptyText}>Todavía nadie lo guardó. ¡Sé el primero!</Text>
+            </View>
+          ) : (
+            <View style={[styles.card, { paddingVertical: spacing(1) }]}>
+              {list.map((u) => (
+                <UserRow
+                  key={u.id}
+                  user={u}
+                  onPress={() => router.push(`/user/${u.id}`)}
+                  accessibilityLabel={`Ver perfil de ${u.display_name}`}
+                  right={
+                    followed.includes(u) ? (
+                      <View style={styles.followTag}>
+                        <Text style={styles.followTagText}>Seguís</Text>
+                      </View>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </View>
+          )}
         </View>
+      </ScrollView>
 
+      {topBar}
+
+      {/* Barra inferior */}
+      <View style={[styles.ctaBar, { paddingBottom: insets.bottom + spacing(3) }]}>
+        {e.link ? (
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel="Abrir link del evento"
+            onPress={() => void Linking.openURL(e.link!)}
+            style={({ pressed }) => [styles.cta, styles.ctaDark, { opacity: pressed ? 0.85 : 1 }]}
+          >
+            <Ionicons name="link-outline" size={18} color={softUI.textPrimary} />
+            <Text style={[styles.ctaText, { color: softUI.textPrimary }]}>Abrir link</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={isSaved ? 'Quitar de guardados' : 'Guardar evento: te avisamos 1 hora antes'}
-          onPress={onToggleSave}
-          style={({ pressed }) => ({
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: spacing(1.5),
-            backgroundColor: isSaved ? 'rgba(255,255,255,0.2)' : '#fff',
-            borderWidth: isSaved ? 1 : 0,
-            borderColor: 'rgba(255,255,255,0.5)',
-            borderRadius: 999,
-            paddingVertical: spacing(2.5),
-            marginTop: spacing(1),
-            opacity: pressed ? 0.85 : 1,
-          })}
+          onPress={() => toggleRsvp.mutate({ eventId: e.id, notify: !isSaved })}
+          style={({ pressed }) => [styles.cta, isSaved && styles.ctaDark, { opacity: pressed ? 0.85 : 1 }]}
         >
-          <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={16} color={isSaved ? '#fff' : gBottom} />
-          <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 14, color: isSaved ? '#fff' : gBottom }}>
-            {isSaved ? `Guardado · ${savedTotal}` : 'Guardar evento'}
-          </Text>
+          <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={18} color={isSaved ? softUI.textPrimary : softUI.bgMain} />
+          <Text style={[styles.ctaText, isSaved && { color: softUI.textPrimary }]}>{isSaved ? 'Guardado' : 'Guardar evento'}</Text>
         </Pressable>
-      </LinearGradient>
+      </View>
+      {isSaved ? (
+        <Text style={[styles.savedHint, { bottom: insets.bottom + spacing(3) + 58 }]} pointerEvents="none">
+          Te avisamos 1 h antes
+        </Text>
+      ) : null}
+
     </View>
   );
 }
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+const styles = StyleSheet.create({
+  topBar: {
+    position: 'absolute',
+    left: spacing(4),
+    right: spacing(4),
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  hero: {
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
+    overflow: 'hidden',
+    backgroundColor: softUI.bgCard,
+  },
+  heroShade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+  },
+  heroDate: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroMonth: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 14,
+    letterSpacing: 2,
+    color: softUI.textPrimary,
+  },
+  heroDay: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 96,
+    lineHeight: 104,
+    letterSpacing: -3,
+    color: softUI.textPrimary,
+  },
+  heroWeekday: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 16,
+    color: softUI.textPrimary,
+  },
+  heroChips: {
+    position: 'absolute',
+    left: spacing(4),
+    right: spacing(4),
+    bottom: spacing(4),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  glassChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 32,
+    paddingHorizontal: spacing(3),
+    borderRadius: 16,
+    backgroundColor: `${softUI.bgMain}99`,
+  },
+  glassChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+    color: softUI.textPrimary,
+  },
+  dateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 34,
+    paddingHorizontal: spacing(3.5),
+    borderRadius: 17,
+  },
+  dateChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+    letterSpacing: 0.4,
+    color: softUI.bgMain,
+  },
+  body: {
+    paddingHorizontal: spacing(5),
+    paddingTop: spacing(5),
+    gap: spacing(5),
+  },
+  title: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 26,
+    lineHeight: 32,
+    letterSpacing: -0.4,
+    color: softUI.textPrimary,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing(4),
+    rowGap: spacing(1),
+  },
+  meta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    maxWidth: '100%',
+  },
+  metaText: {
+    fontFamily: fonts.body,
+    fontSize: 13.5,
+    color: softUI.textSecondary,
+    flexShrink: 1,
+  },
+  socialRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+  },
+  stackItem: {
+    width: STACK_AVATAR + 4,
+    height: STACK_AVATAR + 4,
+    borderRadius: (STACK_AVATAR + 4) / 2,
+    borderWidth: 2,
+    borderColor: softUI.bgMain,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackMore: {
+    backgroundColor: softUI.bgCardHover,
+  },
+  stackMoreText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11.5,
+    color: softUI.textPrimary,
+  },
+  socialMain: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: softUI.textPrimary,
+  },
+  socialSub: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+    marginTop: 1,
+  },
+  tabs: {
+    flexDirection: 'row',
+    gap: spacing(2),
+  },
+  tab: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: softUI.bgCardHover,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabSel: {
+    backgroundColor: softUI.accent,
+    borderColor: softUI.accent,
+  },
+  tabText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: softUI.textSecondary,
+  },
+  tabTextSel: {
+    fontFamily: fonts.bodyBold,
+    color: softUI.bgMain,
+  },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+  },
+  sectionTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 17,
+    color: softUI.textPrimary,
+  },
+  typeChip: {
+    height: 24,
+    paddingHorizontal: spacing(2.5),
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
+  typeChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12,
+  },
+  description: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 22,
+    color: softUI.textSecondary,
+  },
+  card: {
+    backgroundColor: softUI.bgCard,
+    borderRadius: softUI.radiusCard,
+    overflow: 'hidden',
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+    padding: spacing(4),
+  },
+  infoIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: softUI.bgCardHover,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoTitle: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 15,
+    color: softUI.textPrimary,
+  },
+  infoSub: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: softUI.textSecondary,
+    marginTop: 2,
+  },
+  sep: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: softUI.dividerSoft,
+    marginLeft: spacing(4) + 40 + spacing(3),
+  },
+  copyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 32,
+    paddingHorizontal: spacing(3),
+    borderRadius: 16,
+    backgroundColor: softUI.bgCardHover,
+  },
+  copyBtnText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+    color: softUI.textPrimary,
+  },
+  followTag: {
+    height: 24,
+    paddingHorizontal: spacing(2.5),
+    borderRadius: 12,
+    backgroundColor: `${palette.feedAzul}26`,
+    justifyContent: 'center',
+  },
+  followTagText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11.5,
+    color: palette.feedAzul,
+  },
+  empty: {
+    alignItems: 'center',
+    gap: spacing(2),
+    paddingVertical: spacing(8),
+  },
+  emptyText: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: softUI.textSecondary,
+  },
+  ctaBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    gap: spacing(2.5),
+    paddingHorizontal: spacing(4),
+    paddingTop: spacing(3),
+    backgroundColor: softUI.bgMain,
+  },
+  cta: {
+    flex: 1,
+    height: 54,
+    borderRadius: softUI.radiusPill,
+    backgroundColor: softUI.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing(2),
+  },
+  ctaDark: {
+    backgroundColor: softUI.bgCardHover,
+  },
+  ctaText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15.5,
+    color: softUI.bgMain,
+  },
+  savedHint: {
+    position: 'absolute',
+    right: spacing(4),
+    left: spacing(4),
+    textAlign: 'center',
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: softUI.textSecondary,
+  },
+});

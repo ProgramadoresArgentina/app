@@ -140,7 +140,7 @@ export default function PendingDmScreen() {
 
         {/* Header del usuario */}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing(2) }}>
-          <Avatar name={displayName} uri={avatar.url} size={72} />
+          <Avatar name={displayName} uri={avatar.url} loading={avatar.isLoading} size={72} />
           <Title style={{ fontSize: 22 }}>{displayName}</Title>
           {profile.data?.province ? (
             <Body muted style={{ fontSize: 13 }}>

@@ -62,6 +62,9 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
+    // OAuth (Google) en mobile: el redirect vuelve con ?code= y lo canjeamos
+    // nosotros con exchangeCodeForSession (ver lib/googleAuth.ts).
+    flowType: 'pkce',
   },
 });
 

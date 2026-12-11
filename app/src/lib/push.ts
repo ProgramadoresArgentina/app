@@ -5,6 +5,7 @@
  */
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import { showToast } from '@/components/Toast';
 import * as Notifications from 'expo-notifications';
 import type { Router } from 'expo-router';
 import { Platform } from 'react-native';
@@ -103,23 +104,6 @@ let handlersInstalled = false;
  */
 export function setupNotificationHandlers(router: Router): () => void {
   try {
-    if (!handlersInstalled) {
-      handlersInstalled = true;
-      Notifications.setNotificationHandler({
-        handleNotification: async (notification) => {
-          const convId = notification.request.content.data?.conversation_id as string | undefined;
-          // Suprimir banner/sonido si el usuario ya está en esa conversación.
-          const suppress = !!convId && convId === _activeConversationId;
-          return {
-            shouldShowBanner: !suppress,
-            shouldShowList: true,
-            shouldPlaySound: !suppress,
-            shouldSetBadge: !suppress,
-          };
-        },
-      });
-    }
-
     const navigate = (data: Record<string, unknown>) => {
       const url = typeof data.url === 'string' ? data.url : null;
       if (!url) return;
@@ -133,6 +117,18 @@ export function setupNotificationHandlers(router: Router): () => void {
         router.push({ pathname: '/chat/[id]', params: { id: match[1] } });
         return;
       }
+      const wallMatch = url.match(/^paapp:\/\/wall\/([0-9a-f-]{36})$/i);
+      if (wallMatch && wallMatch[1]) {
+        router.replace('/(tabs)/chats');
+        router.push({ pathname: '/wall/[id]', params: { id: wallMatch[1] } });
+        return;
+      }
+      const userMatch = url.match(/^paapp:\/\/user\/([0-9a-f-]{36})$/i);
+      if (userMatch && userMatch[1]) {
+        router.replace('/(tabs)/chats');
+        router.push({ pathname: '/user/[id]', params: { id: userMatch[1] } });
+        return;
+      }
       const postMatch = url.match(/^paapp:\/\/post\/([0-9a-f-]{36})$/i);
       if (postMatch && postMatch[1]) {
         router.replace('/(tabs)/posts');
@@ -143,6 +139,36 @@ export function setupNotificationHandlers(router: Router): () => void {
       if (/^paapp:\/\/events$/i.test(url)) router.replace('/events');
       else if (/^paapp:\/\/jobs$/i.test(url)) router.replace('/(tabs)/jobs');
     };
+
+    if (!handlersInstalled) {
+      handlersInstalled = true;
+      Notifications.setNotificationHandler({
+        handleNotification: async (notification) => {
+          const content = notification.request.content;
+          const data = (content.data ?? {}) as Record<string, unknown>;
+          const convId = data.conversation_id as string | undefined;
+          // Suprimir si el usuario ya está en esa conversación.
+          const suppress = !!convId && convId === _activeConversationId;
+          // Con la app abierta mostramos el toast propio en vez del banner del sistema.
+          if (!suppress && (content.title || content.body)) {
+            const url = typeof data.url === 'string' ? data.url : '';
+            showToast({
+              title: content.title ?? 'Notificación',
+              subtitle: content.body ?? undefined,
+              icon: /events/.test(url) ? 'calendar' : /jobs/.test(url) ? 'briefcase' : /post/.test(url) ? 'newspaper' : 'chatbubble',
+              actionLabel: url ? 'Ver' : undefined,
+              onAction: url ? () => navigate(data) : undefined,
+            });
+          }
+          return {
+            shouldShowBanner: false,
+            shouldShowList: true,
+            shouldPlaySound: !suppress,
+            shouldSetBadge: !suppress,
+          };
+        },
+      });
+    }
 
     // Tanto el listener como getLastNotificationResponseAsync() pueden
     // disparar para el MISMO tap en cold start (gotcha documentado de

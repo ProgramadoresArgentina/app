@@ -1,24 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextInputInstance } from 'react-native';
 
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Crypto from 'expo-crypto';
 
 import { Body } from '@/components/ui';
 import { compressImage, MAX_VIDEO_BYTES } from '@/lib/media';
 import { sendMediaMessage, sendTextMessage, upsertMessageInQueryCache } from '@/lib/sendQueue';
 import { supabase } from '@/lib/supabase';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, palette, softUI, spacing, useTheme } from '@/theme';
 import type { MessageWithMeta, Profile } from '@/lib/types';
-import { StickerTray } from './StickerTray';
-import { VoiceRecorder } from './VoiceRecorder';
+import { MicButton, RecordingStrip, useVoiceRecorder } from './VoiceRecorder';
+import { useSharedValue } from 'react-native-reanimated';
+import { withPickerLoading } from '@/components/PickerLoading';
 
 type MentionCandidate = Pick<Profile, 'id' | 'username' | 'display_name'>;
 
@@ -43,106 +41,102 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function fileExt(asset: PendingAsset): string {
+  return (asset.ext || asset.mime.split('/')[1] || 'archivo').toUpperCase().slice(0, 4);
+}
+
+/** Vista previa del adjunto antes de enviar: foto/video grande o card de archivo. */
+/**
+ * Adjunto elegido y TODAVÍA NO enviado: bandeja tipo borrador encima del
+ * input (borde punteado, etiqueta "Sin enviar", miniatura chica) para que
+ * no se confunda con un mensaje ya enviado.
+ */
 function AssetPreview({ asset, onCancel }: { asset: PendingAsset; onCancel: () => void }) {
-  const t = useTheme();
   const isImage = asset.mime.startsWith('image/');
   const isVideo = asset.mime.startsWith('video/');
+  const kind = isImage ? 'Foto' : isVideo ? 'Video' : 'Archivo';
+  const name = asset.originalName ?? (isImage ? 'Foto de la galería' : isVideo ? 'Video' : 'Archivo');
+  const meta = [
+    isImage || isVideo ? null : fileExt(asset),
+    formatBytes(asset.bytes),
+    asset.durationMs ? `${Math.round(asset.durationMs / 1000)} s` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: t.colors.surface,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: t.colors.border,
-        paddingHorizontal: spacing(3),
-        paddingVertical: spacing(2),
-        gap: spacing(3),
-      }}
-    >
-      {isImage ? (
-        <Image
-          source={{ uri: asset.uri }}
-          style={{ width: 56, height: 56, borderRadius: 8 }}
-          contentFit="cover"
-        />
-      ) : (
-        <View
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: 8,
-            backgroundColor: t.colors.surfaceHigh,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Ionicons
-            name={isVideo ? 'videocam-outline' : 'document-outline'}
-            size={26}
-            color={t.colors.primary}
-          />
+    <View style={styles.previewWrap}>
+      <View style={styles.previewHead}>
+        <View style={styles.previewDraftPill}>
+          <Ionicons name="time-outline" size={12} color={palette.naranja} />
+          <Text style={styles.previewDraftText}>{kind} sin enviar</Text>
         </View>
-      )}
-
-      <View style={{ flex: 1, gap: 2 }}>
-        <Body numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 13 }}>
-          {asset.originalName ?? (isImage ? 'Imagen' : isVideo ? 'Video' : 'Archivo')}
-        </Body>
-        <Body muted style={{ fontSize: 12 }}>
-          {formatBytes(asset.bytes)}
-          {asset.durationMs ? ` · ${Math.round(asset.durationMs / 1000)}s` : ''}
-        </Body>
+        <View style={{ flex: 1 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Quitar adjunto"
+          onPress={onCancel}
+          hitSlop={10}
+          style={({ pressed }) => [styles.previewRemove, { opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Ionicons name="trash-outline" size={14} color={softUI.textSecondary} />
+          <Text style={styles.previewRemoveText}>Quitar</Text>
+        </Pressable>
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Cancelar adjunto"
-        onPress={onCancel}
-        hitSlop={12}
-      >
-        <Ionicons name="close-circle" size={22} color={t.colors.textMuted} />
-      </Pressable>
+      <View style={styles.previewBody}>
+        {isImage || isVideo ? (
+          <View style={styles.previewThumb}>
+            {isImage ? (
+              <Image source={{ uri: asset.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+            ) : null}
+            {isVideo ? (
+              <View style={styles.playCircle}>
+                <Ionicons name="play" size={16} color={softUI.bgMain} />
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <View style={[styles.previewThumb, styles.previewFileIcon]}>
+            <Ionicons name="document-text" size={22} color={softUI.textPrimary} />
+            <Text style={styles.previewFileExt}>{fileExt(asset)}</Text>
+          </View>
+        )}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.previewFileName} numberOfLines={1}>{name}</Text>
+          <Text style={styles.previewFileMeta} numberOfLines={1}>{meta}</Text>
+          <Text style={styles.previewHint} numberOfLines={1}>Sumá un mensaje si querés y tocá enviar</Text>
+        </View>
+        <Ionicons name="arrow-down" size={16} color={softUI.textSecondary} />
+      </View>
     </View>
   );
 }
 
 function SendButton({
-  canSend,
   sending,
   editing,
   onSend,
-  onRecord,
 }: {
   canSend: boolean;
   sending: boolean;
   editing: boolean;
   onSend: () => void;
-  onRecord: () => void;
   color: string;
 }) {
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={canSend ? (editing ? 'Guardar edición' : 'Enviar') : 'Grabar nota de voz'}
-      onPress={canSend ? onSend : onRecord}
-      disabled={canSend && sending}
+      accessibilityLabel={editing ? 'Guardar edición' : 'Enviar'}
+      onPress={onSend}
+      disabled={sending}
       activeOpacity={0.7}
-      style={[
-        styles.roundButton,
-        {
-          backgroundColor: canSend ? '#fff' : 'rgba(255,255,255,0.10)',
-          opacity: (canSend && sending) ? 0.6 : 1,
-        },
-      ]}
+      style={[styles.roundButton, { backgroundColor: softUI.accent, opacity: sending ? 0.6 : 1 }]}
     >
-      {canSend ? (
-        editing
-          ? <Ionicons name="checkmark" size={20} color="#0D0F1C" />
-          : <Ionicons name="paper-plane" size={18} color="#0D0F1C" />
+      {editing ? (
+        <Ionicons name="checkmark" size={20} color={softUI.bgMain} />
       ) : (
-        <Ionicons name="mic" size={24} color="rgba(255,255,255,0.75)" />
+        <Ionicons name="paper-plane" size={18} color={softUI.bgMain} />
       )}
     </TouchableOpacity>
   );
@@ -170,22 +164,15 @@ export function Composer({
   onTyping: () => void;
 }) {
   const t = useTheme();
-  const insets = useSafeAreaInsets();
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [text, setText] = useState('');
   const [attachOpen, setAttachOpen] = useState(false);
-  const [stickerOpen, setStickerOpen] = useState(false);
-  const [recording, setRecording] = useState(false);
+  const rec = useVoiceRecorder(conversationId, replyTo?.id, onCancelReply);
+  const dragX = useSharedValue(0);
+  const dragY = useSharedValue(0);
   const [sending, setSending] = useState(false);
   const [pendingAsset, setPendingAsset] = useState<PendingAsset | null>(null);
   const mentionedRef = useRef<Map<string, string>>(new Map());
-  const inputRef = useRef<TextInput>(null);
-
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
+  const inputRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     if (editing) {
@@ -278,10 +265,10 @@ export function Composer({
       Alert.alert('Permiso necesario', 'Necesitamos acceso a tu galería para adjuntar archivos.');
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await withPickerLoading(() => ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images', 'videos'],
       quality: 1,
-    });
+    }));
     const asset = result.assets?.[0];
     if (result.canceled || !asset) return;
 
@@ -312,7 +299,7 @@ export function Composer({
   };
 
   const pickDocument = async () => {
-    const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    const result = await withPickerLoading(() => DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }), 'Abriendo archivos…');
     const doc = result.assets?.[0];
     if (result.canceled || !doc) return;
     setPendingAsset({
@@ -324,61 +311,24 @@ export function Composer({
     });
   };
 
-  const pasteFromClipboard = async () => {
-    try {
-      if (await Clipboard.hasImageAsync()) {
-        const img = await Clipboard.getImageAsync({ format: 'jpeg', jpegQuality: 0.9 });
-        if (img?.data) {
-          const base64 = img.data.replace(/^data:image\/[a-z]+;base64,/, '');
-          const tmp = `${FileSystem.cacheDirectory}paste-${Crypto.randomUUID()}.jpg`;
-          await FileSystem.writeAsStringAsync(tmp, base64, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
-          const compressed = await compressImage(tmp);
-          setPendingAsset(compressed);
-          return;
-        }
-      }
-      const str = await Clipboard.getStringAsync();
-      if (str) {
-        setText((prev) => prev + str);
-      } else {
-        Alert.alert('Portapapeles vacío', 'No hay nada para pegar.');
-      }
-    } catch {
-      Alert.alert('Error', 'No pudimos leer el portapapeles.');
-    }
-  };
-
   const openCamera = async () => {
     const { granted } = await ImagePicker.requestCameraPermissionsAsync();
     if (!granted) {
       Alert.alert('Permiso necesario', 'Necesitamos acceso a tu cámara para tomar fotos.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
+    const result = await withPickerLoading(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 }), 'Abriendo cámara…');
     const asset = result.assets?.[0];
     if (result.canceled || !asset) return;
     const compressed = await compressImage(asset.uri);
     setPendingAsset(compressed);
   };
 
-  if (recording) {
-    return (
-      <View style={[styles.bar, { backgroundColor: 'transparent', borderTopWidth: 0, paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8) }]}>
-        <VoiceRecorder
-          conversationId={conversationId}
-          replyToId={replyTo?.id}
-          onFinish={() => {
-            setRecording(false);
-            onCancelReply();
-          }}
-        />
-      </View>
-    );
-  }
+  // El espacio del teclado / home indicator lo maneja la pantalla del chat
+  // (spacer animado con el teclado): acá el padding inferior es fijo para que no salte.
 
   const banner = editing ?? replyTo;
+  const recActive = rec.mode !== 'idle';
   const canSend = !!(text.trim() || pendingAsset);
 
   return (
@@ -439,144 +389,106 @@ export function Composer({
         </View>
       ) : null}
 
-      <View style={[styles.bar, { backgroundColor: 'transparent', paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8), borderTopWidth: 0 }]}>
-        {/* Plus button — círculo translúcido */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Adjuntar archivo"
-          onPress={() => setAttachOpen(true)}
-          hitSlop={8}
-          style={{
-            width: 42,
-            height: 42,
-            borderRadius: 21,
-            backgroundColor: 'rgba(255,255,255,0.10)',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Ionicons name="add" size={22} color="rgba(255,255,255,0.75)" />
-        </Pressable>
+      <View style={[styles.bar, { backgroundColor: 'transparent', paddingBottom: 8, borderTopWidth: 0 }]}>
+        {recActive ? (
+          <RecordingStrip rec={rec} dragX={dragX} />
+        ) : (
+          <>
+            {/* Plus button — círculo translúcido */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Adjuntar foto, cámara o archivo"
+              onPress={() => setAttachOpen(true)}
+              hitSlop={8}
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 21,
+                backgroundColor: 'rgba(255,255,255,0.10)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="add" size={22} color="rgba(255,255,255,0.75)" />
+            </Pressable>
 
-        {/* Stickers — tray personal, sin texto/adjunto pendiente */}
-        {!pendingAsset ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Stickers"
-            onPress={() => setStickerOpen(true)}
-            hitSlop={8}
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 21,
-              backgroundColor: 'rgba(255,255,255,0.10)',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Ionicons name="happy-outline" size={22} color="rgba(255,255,255,0.75)" />
-          </Pressable>
-        ) : null}
+            <TextInput
+              ref={inputRef}
+              accessibilityLabel="Escribí un mensaje"
+              placeholder={pendingAsset ? 'Agregá un caption…' : 'Mensaje…'}
+              placeholderTextColor="rgba(255,255,255,0.35)"
+              value={text}
+              onChangeText={(v) => {
+                setText(v);
+                onTyping();
+              }}
+              onKeyPress={(e) => {
+                if (Platform.OS !== 'web') return;
+                const ev = e.nativeEvent as { key: string; shiftKey?: boolean };
+                if (ev.key === 'Enter' && !ev.shiftKey) {
+                  e.preventDefault();
+                  if (canSend && !sending) void submitText();
+                }
+              }}
+              multiline
+              style={{
+                flex: 1,
+                maxHeight: 120,
+                backgroundColor: 'rgba(255,255,255,0.09)',
+                borderRadius: 22,
+                borderWidth: 1,
+                borderColor: 'rgba(255,255,255,0.07)',
+                paddingHorizontal: spacing(4),
+                paddingVertical: spacing(2.5),
+                color: '#fff',
+                fontFamily: fonts.body,
+                fontSize: 15,
+              }}
+            />
+          </>
+        )}
 
-        <TextInput
-          ref={inputRef}
-          accessibilityLabel="Escribí un mensaje"
-          placeholder={pendingAsset ? 'Agregá un caption…' : 'Mensaje…'}
-          placeholderTextColor="rgba(255,255,255,0.35)"
-          value={text}
-          onChangeText={(v) => {
-            setText(v);
-            onTyping();
-          }}
-          onKeyPress={(e) => {
-            if (Platform.OS !== 'web') return;
-            const ev = e.nativeEvent as { key: string; shiftKey?: boolean };
-            if (ev.key === 'Enter' && !ev.shiftKey) {
-              e.preventDefault();
-              if (canSend && !sending) void submitText();
-            }
-          }}
-          multiline
-          style={{
-            flex: 1,
-            maxHeight: 120,
-            backgroundColor: 'rgba(255,255,255,0.09)',
-            borderRadius: 22,
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.07)',
-            paddingHorizontal: spacing(4),
-            paddingVertical: spacing(2.5),
-            color: '#fff',
-            fontFamily: fonts.body,
-            fontSize: 15,
-          }}
-        />
-
-        {/* Cámara rápida (solo cuando no hay texto/adjunto) */}
-        {!canSend ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Tomar foto"
-            onPress={() => void openCamera()}
-            hitSlop={8}
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 21,
-              backgroundColor: 'rgba(255,255,255,0.10)',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Ionicons name="camera-outline" size={20} color="rgba(255,255,255,0.75)" />
-          </Pressable>
-        ) : null}
-
-        <SendButton
-          canSend={canSend}
-          sending={sending}
-          editing={!!editing}
-          onSend={() => void submitText()}
-          onRecord={() => setRecording(true)}
-          color="#fff"
-        />
+        {canSend && !recActive ? (
+            <SendButton
+              canSend={canSend}
+              sending={sending}
+              editing={!!editing}
+              onSend={() => void submitText()}
+              color="#fff"
+            />
+        ) : (
+          <MicButton rec={rec} dragX={dragX} dragY={dragY} />
+        )}
       </View>
 
       <Modal visible={attachOpen} transparent animationType="slide" onRequestClose={() => setAttachOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setAttachOpen(false)}>
           <Pressable style={[styles.sheet, { backgroundColor: t.colors.surface }]} onPress={() => {}}>
-            {[
-              { label: 'Foto o video', icon: <Ionicons name="image-outline" size={22} color={t.colors.primary} />, action: pickFromGallery },
-              { label: 'Documento', icon: <Ionicons name="document-outline" size={22} color={t.colors.primary} />, action: pickDocument },
-              { label: 'Pegar del portapapeles', icon: <Ionicons name="clipboard-outline" size={22} color={t.colors.primary} />, action: pasteFromClipboard },
-            ].map((o) => (
-              <Pressable
-                key={o.label}
-                accessibilityRole="button"
-                onPress={() => closeAttachThen(o.action)}
-                style={({ pressed }) => ({
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: spacing(3),
-                  paddingVertical: spacing(3),
-                  opacity: pressed ? 0.6 : 1,
-                })}
-              >
-                {o.icon}
-                <Body>{o.label}</Body>
-              </Pressable>
-            ))}
+            <View style={styles.grabber} />
+            <View style={styles.attachGrid}>
+              {[
+                { label: 'Cámara', icon: 'camera' as const, color: palette.rojo, action: openCamera },
+                { label: 'Galería', icon: 'images' as const, color: palette.feedAzul, action: pickFromGallery },
+                { label: 'Archivo', icon: 'document-text' as const, color: palette.verde, action: pickDocument },
+              ].map((o) => (
+                <Pressable
+                  key={o.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={o.label}
+                  onPress={() => closeAttachThen(o.action)}
+                  style={({ pressed }) => [styles.attachItem, { opacity: pressed ? 0.7 : 1 }]}
+                >
+                  <View style={[styles.attachCircle, { backgroundColor: o.color }]}>
+                    <Ionicons name={o.icon} size={26} color={softUI.textPrimary} />
+                  </View>
+                  <Text style={styles.attachLabel}>{o.label}</Text>
+                </Pressable>
+              ))}
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
 
-      <StickerTray
-        visible={stickerOpen}
-        onClose={() => setStickerOpen(false)}
-        conversationId={conversationId}
-        replyToId={replyTo?.id}
-        onSent={onCancelReply}
-      />
     </View>
   );
 }
@@ -597,16 +509,133 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  previewWrap: {
+    marginHorizontal: spacing(3),
+    marginBottom: spacing(2),
+    padding: spacing(3),
+    gap: spacing(2.5),
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: `${palette.naranja}88`,
+    backgroundColor: `${palette.naranja}0F`,
+  },
+  previewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  previewDraftPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 22,
+    paddingHorizontal: spacing(2),
+    borderRadius: 11,
+    backgroundColor: `${palette.naranja}26`,
+  },
+  previewDraftText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11.5,
+    color: palette.naranja,
+  },
+  previewRemove: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 26,
+    paddingHorizontal: spacing(2.5),
+    borderRadius: 13,
+    backgroundColor: softUI.bgCardHover,
+  },
+  previewRemoveText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+  },
+  previewBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+  },
+  previewThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: softUI.bgCardHover,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: softUI.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewFileIcon: {
+    gap: 1,
+  },
+  previewFileExt: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 9,
+    color: softUI.textSecondary,
+  },
+  previewFileName: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: softUI.textPrimary,
+  },
+  previewFileMeta: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: softUI.textSecondary,
+  },
+  previewHint: {
+    fontFamily: fonts.body,
+    fontSize: 11.5,
+    color: palette.naranja,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingHorizontal: 24,
-    paddingVertical: 16,
-    paddingBottom: 36,
+    paddingTop: 10,
+    paddingBottom: 40,
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: softUI.bgCardHover,
+    marginBottom: 24,
+  },
+  attachGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  attachItem: {
+    alignItems: 'center',
+    gap: 8,
+    width: 84,
+  },
+  attachCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachLabel: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: softUI.textPrimary,
   },
 });

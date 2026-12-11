@@ -15,16 +15,17 @@ import { compressImage, getMediaUrl, getUploadUrl, uploadWithProgress, useMediaU
 import { errorMessage } from '@/features/community/hooks';
 import type { PostInput } from '@/features/posts/hooks';
 import { MediumEditor, type MediumEditorHandle } from './MediumEditor';
+import { withPickerLoading } from '@/components/PickerLoading';
 
 async function pickAndCompressImage(aspect?: [number, number]) {
   const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) throw new Error('Necesitamos permiso para acceder a tus fotos.');
-  const result = await ImagePicker.launchImageLibraryAsync({
+  const result = await withPickerLoading(() => ImagePicker.launchImageLibraryAsync({
     mediaTypes: ImagePicker.MediaTypeOptions.Images,
     allowsEditing: !!aspect,
     aspect,
     quality: 0.9,
-  });
+  }));
   const asset = result.assets?.[0];
   if (result.canceled || !asset) return null;
   return compressImage(asset.uri);

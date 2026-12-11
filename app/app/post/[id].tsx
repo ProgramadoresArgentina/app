@@ -12,7 +12,7 @@ import { es } from 'date-fns/locale';
 import RenderHTML from 'react-native-render-html';
 
 import { Body, Button, Centered, ErrorBanner, Title } from '@/components/ui';
-import { BackButton } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
 import { fonts, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { useMediaUrl } from '@/lib/media';
@@ -58,7 +58,7 @@ export default function PostDetailScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <BackButton onPress={() => router.back()} />
+      <PageHeader onBack={() => router.back()} />
       {post.isLoading ? (
         <Centered>
           <ActivityIndicator color={t.colors.primary} />

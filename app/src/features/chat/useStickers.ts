@@ -10,6 +10,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { compressSticker, getUploadUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
+import { withPickerLoading } from '@/components/PickerLoading';
 
 export interface Sticker {
   id: string;
@@ -46,10 +47,10 @@ export function useAddSticker() {
     mutationFn: async (): Promise<Sticker | null> => {
       const { granted } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!granted) throw new Error('Necesitamos acceso a tu galería para agregar stickers.');
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await withPickerLoading(() => ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 1,
-      });
+      }));
       const asset = result.assets?.[0];
       if (result.canceled || !asset) return null;
 

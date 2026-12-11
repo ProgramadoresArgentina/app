@@ -1,28 +1,35 @@
+import { FileAttachment } from '@/features/chat/components/AttachmentView';
+import { ProfileActionButton } from '@/features/community/components/ProfileView';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  useWindowDimensions,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 
 import { Body, Button, ErrorBanner, Input, Screen } from '@/components/ui';
-import { BackButton, PageHeader } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
+import { SoftSwitch } from '@/components/SoftUI';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { isMembershipMuted, useMyMembership } from '@/features/chat/useChats';
 import { extractUrls } from '@/features/chat/components/LinkPreview';
@@ -31,8 +38,9 @@ import { queryKeys } from '@/lib/queryClient';
 import { useMediaUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
 import type { Attachment, Conversation, ConversationMember, MemberRole, NotifLevel, Profile } from '@/lib/types';
+import { withPickerLoading } from '@/components/PickerLoading';
 
 interface MemberWithProfile extends ConversationMember {
   profile: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_key'>;
@@ -107,8 +115,8 @@ function TabBar({ tabs, active, onChange }: { tabs: { id: Tab; label: string }[]
   return (
     <View style={{ flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.border }}>
       {tabs.map((tab) => (
-        <Pressable key={tab.id} onPress={() => onChange(tab.id)} style={{ flex: 1, paddingVertical: spacing(2.5), alignItems: 'center', borderBottomWidth: active === tab.id ? 2 : 0, borderBottomColor: active === tab.id ? t.colors.text : 'transparent' }}>
-          <Body style={{ fontSize: 13, fontFamily: active === tab.id ? fonts.bodyMedium : fonts.body, color: active === tab.id ? t.colors.text : t.colors.textMuted }}>
+        <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected: active === tab.id }} onPress={() => onChange(tab.id)} style={{ flex: 1, height: 52, justifyContent: 'center', alignItems: 'center', borderBottomWidth: active === tab.id ? 2 : 0, borderBottomColor: active === tab.id ? t.colors.text : 'transparent' }}>
+          <Body style={{ fontSize: 15.5, fontFamily: active === tab.id ? fonts.bodyBold : fonts.bodyMedium, color: active === tab.id ? t.colors.text : t.colors.textMuted }}>
             {tab.label}
           </Body>
         </Pressable>
@@ -116,6 +124,151 @@ function TabBar({ tabs, active, onChange }: { tabs: { id: Tab; label: string }[]
     </View>
   );
 }
+
+/**
+ * Acceso al grupo: dos opciones fijas (Privado / Público) en vez de un
+ * switch cuyo texto cambiaba, y "Pedir aprobación" con texto fijo. Cambia
+ * al toque (optimista) y vuelve atrás si falla.
+ */
+function GroupAccessCard({
+  conversation,
+  conversationId,
+  onChanged,
+}: {
+  conversation: Conversation;
+  conversationId: string;
+  onChanged: () => void;
+}) {
+  const [isPublic, setIsPublic] = useState(!!conversation.is_public);
+  const [approval, setApproval] = useState(!!conversation.requires_approval);
+  React.useEffect(() => setIsPublic(!!conversation.is_public), [conversation.is_public]);
+  React.useEffect(() => setApproval(!!conversation.requires_approval), [conversation.requires_approval]);
+
+  const save = async (patch: Partial<Pick<Conversation, 'is_public' | 'requires_approval'>>, revert: () => void) => {
+    const { error } = await supabase.from('conversations').update(patch).eq('id', conversationId);
+    if (error) {
+      revert();
+      Alert.alert('Error', error.message);
+    } else onChanged();
+  };
+
+  const options = [
+    { pub: false, icon: 'lock-closed-outline' as const, title: 'Privado', desc: 'Solo entra quien invite un admin' },
+    { pub: true, icon: 'earth-outline' as const, title: 'Público', desc: 'Aparece en búsquedas y cualquiera puede unirse' },
+  ];
+
+  return (
+    <View style={accessStyles.wrap}>
+      <Text style={accessStyles.title}>Quién puede unirse</Text>
+      <View style={{ flexDirection: 'row', gap: spacing(2) }}>
+        {options.map((o) => {
+          const sel = isPublic === o.pub;
+          return (
+            <Pressable
+              key={o.title}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: sel }}
+              accessibilityLabel={`${o.title}: ${o.desc}`}
+              onPress={() => {
+                if (sel) return;
+                setIsPublic(o.pub);
+                void save({ is_public: o.pub }, () => setIsPublic(!o.pub));
+              }}
+              style={[accessStyles.option, sel && accessStyles.optionSel]}
+            >
+              <View style={accessStyles.optionHead}>
+                <Ionicons name={o.icon} size={18} color={sel ? softUI.bgMain : softUI.textPrimary} />
+                <Ionicons name={sel ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={sel ? softUI.bgMain : softUI.textSecondary} />
+              </View>
+              <Text style={[accessStyles.optionTitle, sel && { color: softUI.bgMain }]}>{o.title}</Text>
+              <Text style={[accessStyles.optionDesc, sel && { color: `${softUI.bgMain}B3` }]}>{o.desc}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {isPublic ? (
+        <View style={accessStyles.approvalRow}>
+          <Ionicons name="shield-checkmark-outline" size={20} color={softUI.textPrimary} />
+          <View style={{ flex: 1 }}>
+            <Text style={accessStyles.approvalTitle}>Pedir aprobación para entrar</Text>
+            <Text style={accessStyles.approvalDesc}>
+              {approval ? 'Activado: un admin acepta o rechaza cada solicitud.' : 'Desactivado: cualquiera entra al instante.'}
+            </Text>
+          </View>
+          <SoftSwitch
+            value={approval}
+            onValueChange={(v) => {
+              setApproval(v);
+              void save({ requires_approval: v }, () => setApproval(!v));
+            }}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const accessStyles = StyleSheet.create({
+  wrap: {
+    backgroundColor: softUI.bgCard,
+    borderRadius: softUI.radiusCard,
+    padding: spacing(4),
+    gap: spacing(3),
+    marginBottom: spacing(3),
+  },
+  title: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    color: softUI.textPrimary,
+  },
+  option: {
+    flex: 1,
+    padding: spacing(3),
+    borderRadius: 18,
+    backgroundColor: softUI.bgCardHover,
+    gap: 4,
+  },
+  optionSel: {
+    backgroundColor: softUI.accent,
+  },
+  optionHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  optionTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    color: softUI.textPrimary,
+  },
+  optionDesc: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: softUI.textSecondary,
+  },
+  approvalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+    paddingTop: spacing(3),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: softUI.dividerSoft,
+  },
+  approvalTitle: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14.5,
+    color: softUI.textPrimary,
+  },
+  approvalDesc: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: softUI.textSecondary,
+    marginTop: 2,
+  },
+});
 
 const THUMB = 72;
 
@@ -186,25 +339,19 @@ function MediaThumb({ item, onPress }: { item: AttachmentWithMeta; onPress: () =
 // ── Doc ────────────────────────────────────────────────────────────
 function DocItem({ item, onPress }: { item: AttachmentWithMeta; onPress: () => void }) {
   const t = useTheme();
-  const { url } = useMediaUrl(item.storage_key);
-  const name = item.original_name ?? item.storage_key.split('/').pop() ?? 'Archivo';
-  const ext = name.split('.').pop()?.toUpperCase() ?? 'DOC';
-  const size = item.bytes < 1024 * 1024 ? `${Math.round(item.bytes / 1024)} KB` : `${(item.bytes / 1024 / 1024).toFixed(1)} MB`;
+  const { width } = useWindowDimensions();
   return (
-    <InfoCard
-      onPress={() => { onPress(); if (url) void Linking.openURL(url); }}
-      right={
-        <>
-          <Body numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 13 }}>{name}</Body>
-          <Body muted style={{ fontSize: 12 }}>{size}</Body>
-          <Body muted style={{ fontSize: 11 }}>{item.sender_name ?? '—'} · {shortDate(item.message_created_at)}</Body>
-        </>
-      }
-    >
-      <View style={{ backgroundColor: t.colors.border, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
-        <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: t.colors.text }}>{ext}</Text>
+    <View style={{ marginBottom: spacing(4), gap: spacing(2) }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2) }}>
+        <Body muted numberOfLines={1} style={{ flex: 1, fontSize: 12.5 }}>
+          {item.sender_name ?? '—'} · {shortDate(item.message_created_at)}
+        </Body>
+        <Pressable accessibilityRole="button" accessibilityLabel="Ver en el chat" onPress={onPress} hitSlop={8}>
+          <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12.5, color: t.colors.text }}>Ver en el chat</Text>
+        </Pressable>
       </View>
-    </InfoCard>
+      <FileAttachment attachment={item} isLocal={false} width={width - spacing(4) * 2} />
+    </View>
   );
 }
 
@@ -230,8 +377,10 @@ function LinkItem({ item, onPress }: { item: LinkWithMeta; onPress: () => void }
 }
 
 // ── Member row ─────────────────────────────────────────────────────
-function MemberRow({ member, isMe, canAdmin, conversationId, onInvalidate }: {
+function MemberRow({ member, isMe, canAdmin, conversationId, onInvalidate, isMandatory }: {
   member: MemberWithProfile; isMe: boolean; canAdmin: boolean; conversationId: string; onInvalidate: () => void;
+  /** Grupo obligatorio (General): nadie sale ni es expulsado (lo bloquea también la DB). */
+  isMandatory: boolean;
 }) {
   const t = useTheme();
   const router = useRouter();
@@ -248,7 +397,7 @@ function MemberRow({ member, isMe, canAdmin, conversationId, onInvalidate }: {
         onPress: () => void supabase.rpc('set_member_role', { p_conversation_id: conversationId, p_user_id: member.user_id, p_role: member.role === 'admin' ? 'member' : 'admin' })
           .then(({ error }) => { if (error) Alert.alert('Error', error.message); else onInvalidate(); }),
       });
-      if (member.role === 'member') {
+      if (member.role === 'member' && !isMandatory) {
         items.push({ text: 'Expulsar', style: 'destructive', onPress: () => void supabase.rpc('mod_kick_member', { p_conversation_id: conversationId, p_user_id: member.user_id }).then(({ error }) => { if (error) Alert.alert('Error', error.message); else onInvalidate(); }) });
       }
     }
@@ -368,6 +517,9 @@ export default function ConversationInfo() {
   const [metaTitle, setMetaTitle] = useState('');
   const [metaDesc, setMetaDesc] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
+  const infoScrollRef = useRef<ScrollViewInstance>(null);
+  const membersY = useRef(0);
+  const searchY = useRef(0);
   const [visibleCount, setVisibleCount] = useState(MEMBER_STEP);
 
   useFocusEffect(useCallback(() => {
@@ -406,14 +558,19 @@ export default function ConversationInfo() {
   const membersQuery = useInfiniteQuery({
     queryKey: ['conv_members', conversationId, memberSearch],
     queryFn: async ({ pageParam = 0 }) => {
+      const term = memberSearch.trim().replace(/[%,()]/g, '');
       let q = supabase
         .from('conversation_members')
-        .select('*, profile:profiles!conversation_members_user_id_fkey(id,username,display_name,avatar_key)')
+        .select(
+          term
+            ? '*, profile:profiles!conversation_members_user_id_fkey!inner(id,username,display_name,avatar_key)'
+            : '*, profile:profiles!conversation_members_user_id_fkey(id,username,display_name,avatar_key)'
+        )
         .eq('conversation_id', conversationId)
         .eq('role', 'member')
         .range(pageParam, pageParam + PAGE_SIZE - 1);
-      if (memberSearch.trim()) {
-        q = q.ilike('profile.username', `%${memberSearch.trim()}%`);
+      if (term) {
+        q = q.or(`username.ilike.%${term}%,display_name.ilike.%${term}%`, { referencedTable: 'profile' });
       }
       const { data, error } = await q;
       if (error) throw new Error(error.message);
@@ -422,6 +579,8 @@ export default function ConversationInfo() {
     getNextPageParam: (last) => last.nextOffset ?? undefined,
     initialPageParam: 0,
     enabled: tab === 'info',
+    // Mientras escribís, la lista no se vacía entre búsqueda y búsqueda.
+    placeholderData: keepPreviousData,
   });
 
   // Media — paginada con info del remitente
@@ -543,7 +702,7 @@ export default function ConversationInfo() {
     const { granted } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!granted) return;
     // Ratio 16:5 ≈ 3.2:1 — coincide con el card de grupo en la lista (ancho completo × 110px)
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [16, 5] });
+    const result = await withPickerLoading(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [16, 5] }));
     const asset = result.assets?.[0];
     if (result.canceled || !asset) return;
     try {
@@ -620,8 +779,7 @@ export default function ConversationInfo() {
   return (
     <Screen style={{ paddingTop: 0 }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <PageHeader />
-      <BackButton onPress={() => router.back()} />
+      <PageHeader onBack={() => router.back()} />
 
       {convError ? <ErrorBanner message="No pudimos cargar." onRetry={() => void refetch()} /> : null}
 
@@ -646,11 +804,23 @@ export default function ConversationInfo() {
             </View>
           </View>
         ) : (
-          <Pressable onPress={isGroup && isAdmin ? () => { setMetaTitle(conversation?.title ?? ''); setMetaDesc(conversation?.description ?? ''); setEditingMeta(true); } : undefined} style={{ alignItems: 'center', gap: 2 }}>
-            <Text style={{ fontFamily: fonts.displayMedium, fontSize: 20, color: t.colors.text, textAlign: 'center' }}>{headerName}</Text>
-            {isGroup && conversation?.description ? <Body muted style={{ fontSize: 13, textAlign: 'center' }}>{conversation.description}</Body> : null}
-            {isGroup && isAdmin ? <Ionicons name="pencil-outline" size={13} color={t.colors.textMuted} style={{ marginTop: 2 }} /> : null}
-          </Pressable>
+          <View style={{ alignItems: 'center', gap: spacing(3) }}>
+            <View style={{ alignItems: 'center', gap: 2 }}>
+              <Text style={{ fontFamily: fonts.displayMedium, fontSize: 20, color: t.colors.text, textAlign: 'center' }}>{headerName}</Text>
+              {isGroup && conversation?.description ? <Body muted style={{ fontSize: 13, textAlign: 'center' }}>{conversation.description}</Body> : null}
+            </View>
+            {isGroup && isAdmin ? (
+              <ProfileActionButton
+                icon="pencil-outline"
+                label="Editar grupo"
+                onPress={() => {
+                  setMetaTitle(conversation?.title ?? '');
+                  setMetaDesc(conversation?.description ?? '');
+                  setEditingMeta(true);
+                }}
+              />
+            ) : null}
+          </View>
         )}
 
         {/* DM: acceso al perfil de la persona, debajo de la foto y el nombre */}
@@ -682,98 +852,18 @@ export default function ConversationInfo() {
 
       {/* INFO TAB */}
       {tab === 'info' && (
-        <ScrollView contentContainerStyle={{ padding: spacing(4) }} onScroll={({ nativeEvent }) => {
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView ref={infoScrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing(4), paddingBottom: spacing(30) }} onScroll={({ nativeEvent }) => {
           const { layoutMeasurement, contentOffset, contentSize } = nativeEvent;
           if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 200) {
             if (membersQuery.hasNextPage && !membersQuery.isFetchingNextPage) membersQuery.fetchNextPage();
           }
         }} scrollEventThrottle={400}>
 
-          {/* Visibilidad del grupo — solo admins */}
-          {isGroup && isAdmin && (
-            <Card>
-              <Pressable
-                onPress={async () => {
-                  const next = !conversation?.is_public;
-                  const { error } = await supabase
-                    .from('conversations')
-                    .update({ is_public: next })
-                    .eq('id', conversationId);
-                  if (error) Alert.alert('Error', error.message);
-                  else invalidate();
-                }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(3), paddingVertical: spacing(3) }}
-              >
-                <Ionicons
-                  name={conversation?.is_public ? 'earth-outline' : 'lock-closed-outline'}
-                  size={20}
-                  color={t.colors.text}
-                />
-                <View style={{ flex: 1 }}>
-                  <Body style={{ fontFamily: fonts.bodyMedium }}>
-                    {conversation?.is_public ? 'Grupo público' : 'Grupo privado'}
-                  </Body>
-                  <Body muted style={{ fontSize: 12 }}>
-                    {conversation?.is_public
-                      ? 'Aparece en búsquedas, cualquiera puede unirse'
-                      : 'Solo visible para miembros'}
-                  </Body>
-                </View>
-                <Switch
-                  value={!!conversation?.is_public}
-                  onValueChange={async (val) => {
-                    const { error } = await supabase
-                      .from('conversations')
-                      .update({ is_public: val })
-                      .eq('id', conversationId);
-                    if (error) Alert.alert('Error', error.message);
-                    else invalidate();
-                  }}
-                  trackColor={{ true: t.colors.primary, false: t.colors.border }}
-                  thumbColor="#fff"
-                />
-              </Pressable>
-            </Card>
-          )}
-
-          {/* Aprobación de solicitudes — solo admins, solo si es público */}
-          {isGroup && isAdmin && conversation?.is_public && (
-            <Card>
-              <Pressable
-                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(3), paddingVertical: spacing(3) }}
-                onPress={async () => {
-                  const next = !conversation?.requires_approval;
-                  const { error } = await supabase
-                    .from('conversations')
-                    .update({ requires_approval: next })
-                    .eq('id', conversationId);
-                  if (error) Alert.alert('Error', error.message);
-                  else invalidate();
-                }}
-              >
-                <Ionicons name="shield-checkmark-outline" size={20} color={t.colors.text} />
-                <View style={{ flex: 1 }}>
-                  <Body style={{ fontFamily: fonts.bodyMedium }}>Requiere aprobación</Body>
-                  <Body muted style={{ fontSize: 12 }}>
-                    Los admins aprueban o rechazan quien entra
-                  </Body>
-                </View>
-                <Switch
-                  value={!!conversation?.requires_approval}
-                  onValueChange={async (val) => {
-                    const { error } = await supabase
-                      .from('conversations')
-                      .update({ requires_approval: val })
-                      .eq('id', conversationId);
-                    if (error) Alert.alert('Error', error.message);
-                    else invalidate();
-                  }}
-                  trackColor={{ true: t.colors.primary, false: t.colors.border }}
-                  thumbColor="#fff"
-                />
-              </Pressable>
-            </Card>
-          )}
+          {/* Quién puede unirse (privado / público + aprobación) — solo admins */}
+          {isGroup && isAdmin && conversation ? (
+            <GroupAccessCard conversation={conversation} conversationId={conversationId} onChanged={invalidate} />
+          ) : null}
 
           {/* Solicitudes de membresía — solo admins */}
           {isGroup && isAdmin && <MembershipRequestsCard conversationId={conversationId} />}
@@ -807,22 +897,29 @@ export default function ConversationInfo() {
 
           {/* Miembros en Info */}
           {isGroup && (
-            <View style={{ marginBottom: spacing(3) }}>
+            <View style={{ marginBottom: spacing(3) }} onLayout={(e) => { membersY.current = e.nativeEvent.layout.y; }}>
               <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: t.colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: spacing(2) }}>
                 Miembros
               </Text>
               {(admins ?? []).map((m) => (
-                <MemberRow key={m.user_id} member={m} isMe={m.user_id === userId} canAdmin={isAdmin} conversationId={conversationId} onInvalidate={invalidate} />
+                <MemberRow key={m.user_id} member={m} isMe={m.user_id === userId} canAdmin={isAdmin} conversationId={conversationId} onInvalidate={invalidate} isMandatory={!!conversation?.is_mandatory} />
               ))}
               <TextInput
                 placeholder="Buscar miembro…"
                 placeholderTextColor={t.colors.textMuted}
                 value={memberSearch}
                 onChangeText={setMemberSearch}
+                onLayout={(e) => { searchY.current = e.nativeEvent.layout.y; }}
+                onFocus={() => {
+                  // Subir el buscador arriba para que el teclado no tape lo que escribís.
+                  setTimeout(() => infoScrollRef.current?.scrollTo({ y: Math.max(0, membersY.current + searchY.current - spacing(3)), animated: true }), 250);
+                }}
+                returnKeyType="search"
+                autoCorrect={false}
                 style={{ backgroundColor: t.colors.surface, borderRadius: 10, paddingHorizontal: spacing(3), paddingVertical: spacing(2), color: t.colors.text, fontFamily: fonts.body, fontSize: 14, borderWidth: 1, borderColor: t.colors.border, marginVertical: spacing(2) }}
               />
               {visibleMembers.map((m) => (
-                <MemberRow key={m.user_id} member={m} isMe={m.user_id === userId} canAdmin={isAdmin} conversationId={conversationId} onInvalidate={invalidate} />
+                <MemberRow key={m.user_id} member={m} isMe={m.user_id === userId} canAdmin={isAdmin} conversationId={conversationId} onInvalidate={invalidate} isMandatory={!!conversation?.is_mandatory} />
               ))}
               {membersQuery.isFetchingNextPage && <ActivityIndicator style={{ marginVertical: spacing(3) }} color={t.colors.textMuted} />}
               {hasMoreMembers && !membersQuery.isFetchingNextPage && (
@@ -851,6 +948,7 @@ export default function ConversationInfo() {
                 right={
                   <Switch
                     value={conversation?.is_mandatory ?? false}
+                    thumbColor={conversation?.is_mandatory ? softUI.bgMain : softUI.textPrimary}
                     onValueChange={async (v) => {
                       const { error } = await supabase
                         .from('conversations')
@@ -873,6 +971,7 @@ export default function ConversationInfo() {
             </Card>
           )}
         </ScrollView>
+        </KeyboardAvoidingView>
       )}
 
       {/* FOTOS TAB */}
@@ -897,7 +996,7 @@ export default function ConversationInfo() {
           data={allDocs}
           keyExtractor={(a) => a.id}
           renderItem={({ item }) => <DocItem item={item} onPress={() => goToMessage(item.message_id)} />}
-          contentContainerStyle={{ padding: spacing(3) }}
+          contentContainerStyle={{ padding: spacing(4) }}
           onEndReached={() => { if (docsQuery.hasNextPage) docsQuery.fetchNextPage(); }}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={!docsQuery.isFetching ? <Body muted style={{ textAlign: 'center', marginTop: spacing(8) }}>Sin documentos</Body> : null}

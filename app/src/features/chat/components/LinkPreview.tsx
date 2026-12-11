@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { useQuery } from '@tanstack/react-query';
 import { Body } from '@/components/ui';
 import { invokeFunction } from '@/lib/supabase';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
 
 interface PreviewData {
   title: string | null;
@@ -41,10 +41,8 @@ export function LinkPreview({ url, style }: { url: string; style?: object }) {
       accessibilityLabel={data.title}
       onPress={() => void Linking.openURL(url)}
       style={[{
-        borderLeftWidth: 3,
-        borderLeftColor: t.colors.primary,
-        backgroundColor: t.colors.surfaceHigh,
-        borderRadius: 8,
+        backgroundColor: `${softUI.bgMain}66`,
+        borderRadius: 12,
         overflow: 'hidden',
         marginTop: spacing(1),
       }, style]}

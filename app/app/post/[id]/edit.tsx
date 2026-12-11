@@ -5,7 +5,7 @@ import React from 'react';
 import { ActivityIndicator } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Body, Button, Centered, ErrorBanner, Screen, Title } from '@/components/ui';
-import { BackButton } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
 import { useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { errorMessage } from '@/features/community/hooks';
@@ -24,7 +24,7 @@ export default function EditPostScreen() {
     return (
       <Screen>
         <Stack.Screen options={{ headerShown: false }} />
-        <BackButton onPress={() => router.back()} />
+        <PageHeader onBack={() => router.back()} />
         <Centered>
           <Title style={{ fontSize: 20 }}>Solo para administradores</Title>
           <Button label="Volver" variant="secondary" onPress={() => router.back()} />
@@ -38,7 +38,7 @@ export default function EditPostScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       {post.isLoading ? (
         <>
-          <BackButton onPress={() => router.back()} />
+          <PageHeader onBack={() => router.back()} />
           <Centered>
             <ActivityIndicator color={t.colors.primary} />
             <Body muted>Cargando…</Body>
@@ -46,12 +46,12 @@ export default function EditPostScreen() {
         </>
       ) : post.isError || !post.data ? (
         <>
-          <BackButton onPress={() => router.back()} />
+          <PageHeader onBack={() => router.back()} />
           <ErrorBanner message="No pudimos cargar el post." onRetry={() => post.refetch()} />
         </>
       ) : (
         <>
-          <BackButton onPress={() => router.back()} bottomOffset={96} />
+          <PageHeader title="Editar post" onBack={() => router.back()} />
           <PostEditor
             initialTitle={post.data.title}
             initialBodyHtml={post.data.body_html}

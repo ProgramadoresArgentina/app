@@ -1,131 +1,206 @@
-import React, { useState } from 'react';
+/**
+ * Crear evento — formulario pensado para completarse rápido, sin tipear
+ * fechas a mano:
+ *
+ *  1. Portada (opcional) + título grande + descripción, en una sola card.
+ *  2. Cuándo: tira de días (próximos 60), horarios cada 30 min y duración.
+ *     Resumen legible abajo ("Viernes 19 de diciembre · 19:00–21:00").
+ *  3. Dónde: Presencial / Online. Presencial arranca con la provincia de tu
+ *     perfil; online pide el link.
+ *  CTA fija abajo; se habilita cuando lo obligatorio está completo.
+ *
+ * La portada se sube con uploadPublicImage (scope 'avatar' → visible para
+ * cualquier autenticado). El scope 'event' que se usaba antes no existe en
+ * get-upload-url y la subida fallaba.
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
-  Switch,
+  StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Body, Button, ErrorBanner, Input, Screen, Title } from '@/components/ui';
-import { fonts, spacing, useTheme } from '@/theme';
-import { invokeFunction } from '@/lib/supabase';
-import { compressImage } from '@/lib/media';
-import { ARGENTINA_PROVINCES } from '@/lib/itRoles';
-import { useCreateEvent } from '@/features/events/hooks';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-interface UploadUrlResponse {
-  storage_key: string;
-  upload_url: string;
+import { showToast } from '@/components/Toast';
+import { useCreateEvent } from '@/features/events/hooks';
+import { uploadPublicImage } from '@/features/social/hooks';
+import { ARGENTINA_PROVINCES } from '@/lib/itRoles';
+import { useSession } from '@/stores/session';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { withPickerLoading } from '@/components/PickerLoading';
+
+const DAYS_AHEAD = 60;
+const DURATIONS = [
+  { minutes: 60, label: '1 h' },
+  { minutes: 90, label: '1 h 30' },
+  { minutes: 120, label: '2 h' },
+  { minutes: 180, label: '3 h' },
+  { minutes: 240, label: '4 h' },
+];
+// 07:00 → 23:30 cada 30 minutos
+const TIMES = Array.from({ length: 34 }, (_, i) => 7 * 60 + i * 30);
+
+function hhmm(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
-function Label({ children }: { children: string }) {
-  const t = useTheme();
+function SectionTitle({ icon, children }: { icon: React.ComponentProps<typeof Ionicons>['name']; children: string }) {
   return (
-    <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: t.colors.textMuted, marginBottom: 4 }}>
-      {children}
-    </Text>
+    <View style={styles.sectionTitleRow}>
+      <Ionicons name={icon} size={16} color={softUI.textSecondary} />
+      <Text style={styles.sectionTitle}>{children}</Text>
+    </View>
   );
 }
 
-function parseDateTime(date: string, time: string): Date | null {
-  const [d, m, y] = date.split('/').map(Number);
-  const [h, min] = time.split(':').map(Number);
-  if (!d || !m || !y || h === undefined || min === undefined) return null;
-  const dt = new Date(y, m - 1, d, h, min);
-  if (isNaN(dt.getTime())) return null;
-  return dt;
+function Chip({
+  label,
+  selected,
+  onPress,
+  disabled,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected, disabled }}
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.chip, selected && styles.chipOn, disabled && { opacity: 0.3 }]}
+    >
+      <Text style={[styles.chipText, selected && styles.chipTextOn]}>{label}</Text>
+    </Pressable>
+  );
 }
 
 export default function NewEventScreen() {
   const t = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const profile = useSession((s) => s.profile);
   const createEvent = useCreateEvent();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const days = useMemo(
+    () => Array.from({ length: DAYS_AHEAD }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i)),
+    [today]
+  );
+  const [dayIdx, setDayIdx] = useState(0);
+  const [startMin, setStartMin] = useState(19 * 60);
+  const [duration, setDuration] = useState(120);
   const [isOnline, setIsOnline] = useState(false);
-  const [province, setProvince] = useState<string>('');
+  const [province, setProvince] = useState<string>(
+    profile?.province && profile.province !== 'Argentina' ? profile.province : ''
+  );
   const [provinceOpen, setProvinceOpen] = useState(false);
   const [location, setLocation] = useState('');
   const [link, setLink] = useState('');
   const [coverUri, setCoverUri] = useState<string | null>(null);
   const [coverKey, setCoverKey] = useState<string | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [triedSubmit, setTriedSubmit] = useState(false);
+
+  const day = days[dayIdx]!;
+  const isToday = dayIdx === 0;
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const startsAt = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(startMin / 60), startMin % 60);
+  const endsAt = new Date(startsAt.getTime() + duration * 60_000);
+
+  // Si elegís hoy y el horario ya pasó, saltá al próximo disponible.
+  useEffect(() => {
+    if (isToday && startMin <= nowMin) {
+      const next = TIMES.find((m) => m > nowMin);
+      if (next !== undefined) setStartMin(next);
+      else setDayIdx(1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayIdx]);
+
+  // Centra el horario elegido en la tira.
+  const timesRef = useRef<FlatList<number>>(null);
+  useEffect(() => {
+    const i = TIMES.indexOf(startMin);
+    if (i >= 0) setTimeout(() => timesRef.current?.scrollToIndex({ index: i, viewPosition: 0.5, animated: true }), 50);
+  }, [startMin]);
+
+  const errors = {
+    title: title.trim().length < 3 ? 'Ponele un título (mínimo 3 letras).' : null,
+    when: startsAt <= new Date() ? 'Elegí un horario que todavía no haya pasado.' : null,
+    province: !isOnline && !province ? 'Elegí la provincia.' : null,
+    link:
+      isOnline && link.trim() && !/^https?:\/\/.+/i.test(link.trim())
+        ? 'El link tiene que empezar con http:// o https://'
+        : null,
+  };
+  const valid = !errors.title && !errors.when && !errors.province && !errors.link && !uploadingCover;
 
   const pickCover = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setSubmitError('Necesitamos permiso para acceder a tus fotos.');
+      return;
+    }
+    const result = await withPickerLoading(() => ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
       aspect: [16, 9],
       quality: 0.85,
-    });
+    }));
     const asset = result.assets?.[0];
     if (result.canceled || !asset) return;
+    setCoverUri(asset.uri);
     setUploadingCover(true);
+    setSubmitError(null);
     try {
-      const compressed = await compressImage(asset.uri);
-      const { storage_key, upload_url } = await invokeFunction<UploadUrlResponse>(
-        'get-upload-url',
-        { scope: 'event', mime: compressed.mime, bytes: compressed.bytes, ext: compressed.ext }
-      );
-      await FileSystem.uploadAsync(upload_url, compressed.uri, {
-        httpMethod: 'PUT',
-        headers: { 'Content-Type': compressed.mime },
-      });
-      setCoverKey(storage_key);
-      setCoverUri(asset.uri);
+      const { key } = await uploadPublicImage(asset.uri);
+      setCoverKey(key);
     } catch {
-      setSubmitError('No pudimos subir la imagen. Intentá de nuevo.');
+      setCoverUri(null);
+      setSubmitError('No pudimos subir la portada. Probá de nuevo.');
     } finally {
       setUploadingCover(false);
     }
   };
 
-  const formatDateInput = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 8);
-    let out = digits;
-    if (digits.length > 4) out = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
-    else if (digits.length > 2) out = `${digits.slice(0, 2)}/${digits.slice(2)}`;
-    return out;
-  };
-
-  const formatTimeInput = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 4);
-    if (digits.length > 2) return `${digits.slice(0, 2)}:${digits.slice(2)}`;
-    return digits;
-  };
-
   const submit = () => {
+    setTriedSubmit(true);
     setSubmitError(null);
-    const errs: Record<string, string> = {};
-    if (title.trim().length < 3) errs.title = 'El título necesita al menos 3 caracteres.';
-    const startsAt = parseDateTime(date, time);
-    if (!startsAt) errs.date = 'Usá el formato DD/MM/AAAA y HH:MM.';
-    else if (startsAt < new Date()) errs.date = 'El evento debe ser en el futuro.';
-    if (!isOnline && !province) errs.province = 'Elegí la provincia del evento.';
-    if (isOnline && link.trim() && !/^https?:\/\/.+/.test(link.trim()))
-      errs.link = 'El link debe empezar con http:// o https://';
-    setErrors(errs);
-    if (Object.keys(errs).length > 0 || !startsAt) return;
-
+    if (!valid) return;
     createEvent.mutate(
       {
         title: title.trim(),
         description: description.trim() || undefined,
         starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
         is_online: isOnline,
         province: isOnline ? null : province || null,
         location: !isOnline && location.trim() ? location.trim() : undefined,
@@ -133,211 +208,527 @@ export default function NewEventScreen() {
         cover_key: coverKey ?? null,
       },
       {
-        onSuccess: () => router.back(),
+        onSuccess: () => {
+          showToast({ title: 'Evento publicado', subtitle: title.trim(), icon: 'calendar' });
+          router.back();
+        },
         onError: (err) => setSubmitError(err.message),
       }
     );
   };
 
+  const summary = `${capitalize(format(startsAt, "EEEE d 'de' MMMM", { locale: es }))} · ${hhmm(startMin)}–${format(endsAt, 'HH:mm')}`;
+
   return (
-    <Screen>
-      <Stack.Screen options={{ title: 'Crear evento' }} />
-      <ScrollView
-        contentContainerStyle={{ padding: spacing(5), gap: spacing(4), paddingBottom: spacing(12) }}
-        keyboardShouldPersistTaps="handled"
-      >
-        {submitError ? <ErrorBanner message={submitError} /> : null}
+    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
+      <Stack.Screen options={{ headerShown: false }} />
 
-        {/* Cover photo */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Agregar foto de portada"
-          onPress={() => void pickCover()}
-          style={{
-            height: 180,
-            borderRadius: 16,
-            backgroundColor: t.colors.surface,
-            borderWidth: 1,
-            borderColor: t.colors.border,
-            overflow: 'hidden',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {coverUri ? (
-            <Image source={{ uri: coverUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-          ) : uploadingCover ? (
-            <ActivityIndicator color={t.colors.primary} />
-          ) : (
-            <View style={{ alignItems: 'center', gap: spacing(2) }}>
-              <Ionicons name="image-outline" size={32} color={t.colors.textMuted} />
-              <Body muted style={{ fontSize: 13 }}>Agregar portada (opcional)</Body>
-            </View>
-          )}
+      {/* Barra superior */}
+      <View style={[styles.topBar, { paddingTop: insets.top + spacing(2) }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancelar" onPress={() => router.back()} style={styles.round}>
+          <Ionicons name="close" size={22} color={softUI.textPrimary} />
         </Pressable>
+        <Text style={styles.topTitle}>Nuevo evento</Text>
+        <View style={{ width: 44 }} />
+      </View>
 
-        {/* Title */}
-        <Input
-          label="Título del evento"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Meetup Frontend Argentina"
-          maxLength={120}
-          error={errors.title}
-        />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: spacing(4), paddingBottom: spacing(6), gap: spacing(6) }}
+        >
+          {submitError ? <Text style={[styles.error, { color: t.colors.danger }]}>{submitError}</Text> : null}
 
-        {/* Date and time on the same row */}
-        <View style={{ flexDirection: 'row', gap: spacing(3) }}>
-          <View style={{ flex: 2 }}>
-            <Input
-              label="Fecha"
-              value={date}
-              onChangeText={(v) => setDate(formatDateInput(v))}
-              placeholder="31/12/2026"
-              keyboardType="numeric"
-              maxLength={10}
-              error={errors.date}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Input
-              label="Hora"
-              value={time}
-              onChangeText={(v) => setTime(formatTimeInput(v))}
-              placeholder="19:00"
-              keyboardType="numeric"
-              maxLength={5}
-            />
-          </View>
-        </View>
-
-        {/* Online toggle */}
-        <View style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          backgroundColor: t.colors.surface,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: isOnline ? t.colors.primary : t.colors.border,
-          paddingHorizontal: spacing(3),
-          paddingVertical: spacing(3),
-        }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2) }}>
-            <Ionicons name={isOnline ? 'globe-outline' : 'location-outline'} size={20} color={isOnline ? t.colors.primary : t.colors.textMuted} />
-            <Body style={{ fontFamily: fonts.bodyMedium }}>
-              {isOnline ? 'Evento online' : 'Evento presencial'}
-            </Body>
-          </View>
-          <Switch
-            value={isOnline}
-            onValueChange={setIsOnline}
-            trackColor={{ false: t.colors.border, true: t.colors.primary }}
-            thumbColor="#fff"
-          />
-        </View>
-
-        {isOnline ? (
-          <Input
-            label="Link del evento"
-            value={link}
-            onChangeText={setLink}
-            placeholder="https://meet.google.com/..."
-            autoCapitalize="none"
-            keyboardType="url"
-            error={errors.link}
-          />
-        ) : (
-          <>
-            {/* Province picker */}
-            <View style={{ gap: spacing(1.5) }}>
-              <Label>Provincia</Label>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Seleccionar provincia del evento"
-                onPress={() => setProvinceOpen(true)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  backgroundColor: t.colors.surface,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: errors.province ? t.colors.danger : t.colors.border,
-                  paddingHorizontal: spacing(3),
-                  paddingVertical: spacing(3),
-                }}
-              >
-                <Body style={{ color: province ? t.colors.text : t.colors.textMuted }}>
-                  {province || 'Seleccioná la provincia'}
-                </Body>
-                <Ionicons name="chevron-down" size={18} color={t.colors.textMuted} />
-              </Pressable>
-              {errors.province ? (
-                <Body style={{ fontSize: 12, color: t.colors.danger }}>{errors.province}</Body>
+          {/* 1 · Qué */}
+          <View style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={coverUri ? 'Cambiar portada' : 'Agregar portada'}
+              onPress={() => void pickCover()}
+              style={styles.cover}
+            >
+              {coverUri ? (
+                <Image source={{ uri: coverUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
               ) : null}
+              <View style={styles.coverPill}>
+                {uploadingCover ? (
+                  <ActivityIndicator size="small" color={softUI.textPrimary} />
+                ) : (
+                  <Ionicons name="image-outline" size={16} color={softUI.textPrimary} />
+                )}
+                <Text style={styles.coverPillText}>
+                  {uploadingCover ? 'Subiendo…' : coverUri ? 'Cambiar portada' : 'Agregar portada'}
+                </Text>
+              </View>
+            </Pressable>
+            <View style={{ padding: spacing(4), gap: spacing(2) }}>
+              <TextInput
+                value={title}
+                onChangeText={setTitle}
+                placeholder="Nombre del evento"
+                placeholderTextColor={softUI.textSecondary}
+                selectionColor={softUI.textPrimary}
+                maxLength={120}
+                style={styles.titleInput}
+                accessibilityLabel="Nombre del evento"
+              />
+              {triedSubmit && errors.title ? <Text style={[styles.error, { color: t.colors.danger }]}>{errors.title}</Text> : null}
+              <TextInput
+                value={description}
+                onChangeText={setDescription}
+                placeholder="¿De qué se trata? ¿Para quién es?"
+                placeholderTextColor={softUI.textSecondary}
+                selectionColor={softUI.textPrimary}
+                multiline
+                maxLength={2000}
+                style={styles.descInput}
+                accessibilityLabel="Descripción"
+              />
             </View>
+          </View>
 
-            <Input
-              label="Dirección (opcional)"
-              value={location}
-              onChangeText={setLocation}
-              placeholder="Av. Corrientes 1234, CABA"
-              maxLength={200}
+          {/* 2 · Cuándo */}
+          <View style={{ gap: spacing(3) }}>
+            <SectionTitle icon="calendar-outline">Cuándo</SectionTitle>
+            <FlatList
+              horizontal
+              data={days}
+              keyExtractor={(d) => d.toISOString()}
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -spacing(4) }}
+              contentContainerStyle={{ paddingHorizontal: spacing(4), gap: spacing(2) }}
+              renderItem={({ item, index }) => {
+                const sel = index === dayIdx;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: sel }}
+                    accessibilityLabel={format(item, "EEEE d 'de' MMMM", { locale: es })}
+                    onPress={() => setDayIdx(index)}
+                    style={[styles.day, sel && styles.dayOn]}
+                  >
+                    <Text style={[styles.dayWeek, sel && styles.dayTextOn]}>
+                      {index === 0 ? 'Hoy' : index === 1 ? 'Mañ' : capitalize(format(item, 'EEE', { locale: es }).replace('.', ''))}
+                    </Text>
+                    <Text style={[styles.dayNum, sel && styles.dayTextOn]}>{item.getDate()}</Text>
+                    <Text style={[styles.dayMonth, sel && styles.dayTextOn]}>{format(item, 'MMM', { locale: es }).replace('.', '')}</Text>
+                  </Pressable>
+                );
+              }}
             />
-          </>
-        )}
 
-        {/* Description */}
-        <Input
-          label="Descripción (opcional)"
-          value={description}
-          onChangeText={setDescription}
-          placeholder="¿De qué se trata el evento? ¿Qué van a aprender?"
-          multiline
-          numberOfLines={4}
-          style={{ minHeight: 100, textAlignVertical: 'top' }}
-          maxLength={2000}
-        />
+            <Text style={styles.fieldLabel}>Empieza</Text>
+            <FlatList
+              ref={timesRef}
+              horizontal
+              data={TIMES}
+              keyExtractor={(m) => String(m)}
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -spacing(4) }}
+              contentContainerStyle={{ paddingHorizontal: spacing(4), gap: spacing(2) }}
+              getItemLayout={(_, i) => ({ length: 72 + spacing(2), offset: spacing(4) + i * (72 + spacing(2)), index: i })}
+              onScrollToIndexFailed={() => undefined}
+              renderItem={({ item }) => (
+                <Chip
+                  label={hhmm(item)}
+                  selected={item === startMin}
+                  disabled={isToday && item <= nowMin}
+                  onPress={() => setStartMin(item)}
+                />
+              )}
+            />
 
-        <Button label="Publicar evento" onPress={submit} loading={createEvent.isPending} />
-      </ScrollView>
-
-      <Modal
-        visible={provinceOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setProvinceOpen(false)}
-      >
-        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000088' }}>
-          <View style={{ backgroundColor: t.colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '70%' }}>
-            <View style={{ padding: spacing(4), borderBottomWidth: 1, borderBottomColor: t.colors.border }}>
-              <Body style={{ fontFamily: fonts.bodyMedium, textAlign: 'center' }}>Provincia del evento</Body>
+            <Text style={styles.fieldLabel}>Duración</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing(2) }}>
+              {DURATIONS.map((d) => (
+                <Chip key={d.minutes} label={d.label} selected={duration === d.minutes} onPress={() => setDuration(d.minutes)} />
+              ))}
             </View>
-            <ScrollView keyboardShouldPersistTaps="handled">
+
+            <View style={styles.summary}>
+              <Ionicons name="time-outline" size={18} color={softUI.textPrimary} />
+              <Text style={styles.summaryText}>{summary}</Text>
+            </View>
+            {errors.when ? <Text style={[styles.error, { color: t.colors.danger }]}>{errors.when}</Text> : null}
+          </View>
+
+          {/* 3 · Dónde */}
+          <View style={{ gap: spacing(3) }}>
+            <SectionTitle icon="location-outline">Dónde</SectionTitle>
+            <View style={styles.segment}>
+              {[
+                { online: false, label: 'Presencial', icon: 'people-outline' as const },
+                { online: true, label: 'Online', icon: 'videocam-outline' as const },
+              ].map((o) => {
+                const sel = isOnline === o.online;
+                return (
+                  <Pressable
+                    key={o.label}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: sel }}
+                    onPress={() => setIsOnline(o.online)}
+                    style={[styles.segmentItem, sel && styles.segmentOn]}
+                  >
+                    <Ionicons name={o.icon} size={17} color={sel ? softUI.bgMain : softUI.textPrimary} />
+                    <Text style={[styles.segmentText, sel && { color: softUI.bgMain }]}>{o.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {isOnline ? (
+              <View style={styles.inputRow}>
+                <Ionicons name="link-outline" size={18} color={softUI.textSecondary} />
+                <TextInput
+                  value={link}
+                  onChangeText={setLink}
+                  placeholder="Link de la llamada o del streaming"
+                  placeholderTextColor={softUI.textSecondary}
+                  selectionColor={softUI.textPrimary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={styles.inlineInput}
+                />
+              </View>
+            ) : (
+              <View style={styles.card}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Elegir provincia"
+                  onPress={() => setProvinceOpen(true)}
+                  style={[styles.inputRow, styles.inputRowFlat]}
+                >
+                  <Ionicons name="map-outline" size={18} color={softUI.textSecondary} />
+                  <Text style={[styles.inlineInput, { color: province ? softUI.textPrimary : softUI.textSecondary }]}>
+                    {province || 'Provincia'}
+                  </Text>
+                  <Ionicons name="chevron-down" size={18} color={softUI.textSecondary} />
+                </Pressable>
+                <View style={styles.divider} />
+                <View style={[styles.inputRow, styles.inputRowFlat]}>
+                  <Ionicons name="navigate-outline" size={18} color={softUI.textSecondary} />
+                  <TextInput
+                    value={location}
+                    onChangeText={setLocation}
+                    placeholder="Lugar o dirección (opcional)"
+                    placeholderTextColor={softUI.textSecondary}
+                    selectionColor={softUI.textPrimary}
+                    maxLength={200}
+                    style={styles.inlineInput}
+                  />
+                </View>
+              </View>
+            )}
+            {(triedSubmit && errors.province) || errors.link ? (
+              <Text style={[styles.error, { color: t.colors.danger }]}>{errors.province ?? errors.link}</Text>
+            ) : null}
+          </View>
+        </ScrollView>
+
+        {/* CTA fija */}
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing(3)) }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Publicar evento"
+            accessibilityState={{ disabled: !valid }}
+            onPress={submit}
+            style={[styles.cta, { opacity: valid ? 1 : 0.45 }]}
+          >
+            {createEvent.isPending ? (
+              <ActivityIndicator color={softUI.bgMain} />
+            ) : (
+              <Text style={styles.ctaText}>Publicar evento</Text>
+            )}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+
+      {/* Selector de provincia */}
+      <Modal visible={provinceOpen} animationType="slide" transparent onRequestClose={() => setProvinceOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setProvinceOpen(false)}>
+          <Pressable style={[styles.sheet, { paddingBottom: insets.bottom }]} onPress={() => undefined}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Provincia del evento</Text>
+            <ScrollView>
               {ARGENTINA_PROVINCES.map((p) => (
                 <Pressable
                   key={p}
                   accessibilityRole="button"
-                  onPress={() => { setProvince(p); setProvinceOpen(false); }}
-                  style={{
-                    paddingHorizontal: spacing(4),
-                    paddingVertical: spacing(3),
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    borderBottomWidth: 1,
-                    borderBottomColor: t.colors.border,
+                  accessibilityState={{ selected: province === p }}
+                  onPress={() => {
+                    setProvince(p);
+                    setProvinceOpen(false);
                   }}
+                  style={styles.sheetRow}
                 >
-                  <Body>{p}</Body>
-                  {province === p ? <Ionicons name="checkmark" size={18} color={t.colors.primary} /> : null}
+                  <Text style={styles.sheetRowText}>{p}</Text>
+                  {province === p ? <Ionicons name="checkmark" size={18} color={softUI.textPrimary} /> : null}
                 </Pressable>
               ))}
             </ScrollView>
-          </View>
-        </View>
+          </Pressable>
+        </Pressable>
       </Modal>
-    </Screen>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing(4),
+    paddingBottom: spacing(3),
+  },
+  round: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: softUI.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: fonts.bodyBold,
+    fontSize: 17,
+    color: softUI.textPrimary,
+  },
+  card: {
+    backgroundColor: softUI.bgCard,
+    borderRadius: softUI.radiusCard,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: softUI.borderSoft,
+    overflow: 'hidden',
+  },
+  cover: {
+    aspectRatio: 16 / 9,
+    backgroundColor: softUI.bgCardHover,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: `${softUI.bgMain}B3`,
+    borderRadius: softUI.radiusPill,
+    paddingHorizontal: spacing(3.5),
+    paddingVertical: spacing(2),
+  },
+  coverPillText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13.5,
+    color: softUI.textPrimary,
+  },
+  titleInput: {
+    fontFamily: fonts.display,
+    fontSize: 24,
+    color: softUI.textPrimary,
+    padding: 0,
+  },
+  descInput: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 21,
+    color: softUI.textPrimary,
+    minHeight: 60,
+    padding: 0,
+    textAlignVertical: 'top',
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sectionTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 17,
+    color: softUI.textPrimary,
+  },
+  fieldLabel: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: softUI.textSecondary,
+    marginTop: spacing(1),
+  },
+  day: {
+    width: 58,
+    paddingVertical: spacing(2.5),
+    borderRadius: 18,
+    backgroundColor: softUI.bgCard,
+    alignItems: 'center',
+    gap: 1,
+  },
+  dayOn: {
+    backgroundColor: softUI.accent,
+  },
+  dayWeek: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: softUI.textSecondary,
+  },
+  dayNum: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    color: softUI.textPrimary,
+  },
+  dayMonth: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: softUI.textSecondary,
+  },
+  dayTextOn: {
+    color: softUI.bgMain,
+  },
+  chip: {
+    minWidth: 72,
+    height: 40,
+    borderRadius: softUI.radiusPill,
+    backgroundColor: softUI.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing(3),
+  },
+  chipOn: {
+    backgroundColor: softUI.accent,
+  },
+  chipText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: softUI.textPrimary,
+  },
+  chipTextOn: {
+    color: softUI.bgMain,
+    fontFamily: fonts.bodyBold,
+  },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+    backgroundColor: softUI.bgCard,
+    borderRadius: 16,
+    paddingHorizontal: spacing(4),
+    paddingVertical: spacing(3),
+    marginTop: spacing(1),
+  },
+  summaryText: {
+    flex: 1,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14.5,
+    color: softUI.textPrimary,
+  },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: softUI.bgCard,
+    borderRadius: softUI.radiusPill,
+    padding: 4,
+  },
+  segmentItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 42,
+    borderRadius: softUI.radiusPill,
+  },
+  segmentOn: {
+    backgroundColor: softUI.accent,
+  },
+  segmentText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14.5,
+    color: softUI.textPrimary,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+    backgroundColor: softUI.bgCard,
+    borderRadius: 16,
+    paddingHorizontal: spacing(4),
+    minHeight: 52,
+  },
+  inputRowFlat: {
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+  },
+  inlineInput: {
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    color: softUI.textPrimary,
+    paddingVertical: spacing(3),
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: softUI.dividerSoft,
+    marginLeft: spacing(4) + 18 + spacing(3),
+  },
+  error: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+  },
+  footer: {
+    paddingHorizontal: spacing(4),
+    paddingTop: spacing(3),
+    backgroundColor: softUI.bgMain,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: softUI.borderSoft,
+  },
+  cta: {
+    height: 54,
+    borderRadius: softUI.radiusPill,
+    backgroundColor: softUI.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctaText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 16,
+    color: softUI.bgMain,
+  },
+  backdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: `${softUI.bgMain}B3`,
+  },
+  sheet: {
+    backgroundColor: softUI.bgCard,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    maxHeight: '70%',
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: softUI.bgCardHover,
+    marginTop: spacing(2),
+  },
+  sheetTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 16,
+    color: softUI.textPrimary,
+    textAlign: 'center',
+    paddingVertical: spacing(3),
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing(5),
+    paddingVertical: spacing(3.5),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: softUI.dividerSoft,
+  },
+  sheetRowText: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    color: softUI.textPrimary,
+  },
+});

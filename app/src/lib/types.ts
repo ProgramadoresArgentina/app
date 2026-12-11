@@ -16,6 +16,8 @@ export interface Profile {
   username: string;
   display_name: string;
   avatar_key: string | null;
+  /** Foto de portada del perfil (avatars/{uid}/...). */
+  cover_key?: string | null;
   bio: string | null;
   tech_stack: string[];
   province: string;

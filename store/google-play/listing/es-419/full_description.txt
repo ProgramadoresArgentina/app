@@ -1,0 +1,35 @@
+IT Argentina es la app de la comunidad Programadores Argentina: un lugar para charlar, aprender y encontrar oportunidades con gente que trabaja en tecnología en todo el país.
+
+CHATS Y GRUPOS
+• Mensajes directos y grupos por tema, tecnología o provincia.
+• Notas de voz estilo walkie: mantené presionado para grabar, deslizá para cancelar o bloqueá para grabar con las manos libres.
+• Fotos, videos, archivos y vista previa de PDFs y links.
+• Respuestas, menciones con @, reacciones, mensajes fijados y confirmación de lectura.
+• Grupos públicos o privados, con aprobación de solicitudes si querés.
+
+MURO
+• Publicá textos, fotos y links para toda la comunidad.
+• Seguí a otras personas y filtrá el muro por "Siguiendo".
+• Comentarios, me gusta y menciones con aviso.
+
+EVENTOS
+• Meetups, charlas y eventos online o presenciales de la comunidad.
+• Vista por día, semana o mes, con cuenta regresiva para cada evento.
+• Guardá un evento y te avisamos una hora antes.
+• Mirá quién de la gente que seguís va a ir.
+
+PERFIL
+• Tu perfil con foto, portada, bio, rol y provincia.
+• Tu actividad, tus posts y tus fotos en un solo lugar.
+• Compartí tu perfil, un post o un evento con un link.
+
+SEGURIDAD Y PRIVACIDAD
+• Ingresás con tu cuenta de Google, sin contraseñas nuevas.
+• Bloqueá y reportá usuarios, mensajes y posts. Un equipo de moderación revisa los reportes.
+• Elegí si mostrar tu última conexión.
+• Podés eliminar tu cuenta y tus datos cuando quieras desde la app.
+
+IT Argentina es gratis y no tiene publicidad. La app es para mayores de 18 años.
+
+Política de privacidad: https://programadoresargentina.com/privacidad
+Términos de uso: https://programadoresargentina.com/terminos-app

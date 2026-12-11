@@ -34,6 +34,17 @@ function startOfWeekSunday(d: Date): Date {
   return out;
 }
 
+/**
+ * Días que cubre la grilla (semanas completas del último año). Exportado para
+ * que otros (stats del perfil) pidan el mismo rango y compartan la query.
+ */
+export function activityRangeDays(): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const gridStart = startOfWeekSunday(new Date(today.getTime() - (RANGE_DAYS - 1) * DAY_MS));
+  return Math.round((today.getTime() - gridStart.getTime()) / DAY_MS) + 1;
+}
+
 export function ActivityHeatmap({ userId }: { userId: string }) {
   const scrollRef = useRef<ScrollView>(null);
 

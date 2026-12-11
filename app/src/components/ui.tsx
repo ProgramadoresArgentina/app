@@ -16,7 +16,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { Skeleton } from '@/components/Effects';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const t = useTheme();
@@ -87,9 +88,11 @@ export function Button({
           ? t.colors.surfaceHigh
           : 'transparent';
   const fg =
-    variant === 'primary' || variant === 'danger'
-      ? '#0E1116'
-      : variant === 'ghost'
+    variant === 'primary'
+      ? softUI.bgMain
+      : variant === 'danger'
+        ? softUI.textPrimary
+        : variant === 'ghost'
         ? t.colors.primary
         : t.colors.text;
   return (
@@ -149,15 +152,26 @@ export function Avatar({
   name,
   uri,
   size = 44,
+  radius,
+  loading = false,
 }: {
   name: string;
   uri?: string | null;
   size?: number;
+  /** Radio de las esquinas; por defecto, círculo. */
+  radius?: number;
+  /** La URL todavía se está resolviendo: muestra el skeleton. */
+  loading?: boolean;
 }) {
   const t = useTheme();
+  const r = radius ?? size / 2;
   const [imgFailed, setImgFailed] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
 
-  React.useEffect(() => { setImgFailed(false); }, [uri]);
+  React.useEffect(() => {
+    setImgFailed(false);
+    setLoaded(false);
+  }, [uri]);
 
   const initials = name
     .split(' ')
@@ -167,30 +181,38 @@ export function Avatar({
     .join('')
     .toUpperCase();
 
+  const box = { width: size, height: size, borderRadius: r };
+
+  if (loading && !uri) {
+    return <Skeleton style={box} />;
+  }
+
   if (uri && !imgFailed) {
     return (
-      <Image
-        source={{ uri }}
-        style={{ width: size, height: size, borderRadius: size / 2 }}
-        contentFit="cover"
-        cachePolicy="memory-disk"
-        transition={150}
-        onError={() => setImgFailed(true)}
-      />
+      <View style={[box, { overflow: 'hidden' }]}>
+        {!loaded ? <Skeleton style={[box, { position: 'absolute', left: 0, top: 0 }]} /> : null}
+        <Image
+          source={{ uri }}
+          style={box}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={150}
+          onLoad={() => setLoaded(true)}
+          onError={() => setImgFailed(true)}
+        />
+      </View>
     );
   }
   return (
     <View
       style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: t.colors.primary,
+        ...box,
+        backgroundColor: t.colors.surfaceHigh,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <Text style={{ fontFamily: fonts.display, fontSize: size * 0.38, color: '#0E1116' }}>
+      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: size * 0.38, color: t.colors.text }}>
         {initials || '?'}
       </Text>
     </View>
@@ -208,7 +230,7 @@ export function Tag({ label }: { label: string }) {
         paddingVertical: spacing(1),
       }}
     >
-      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12, color: t.colors.primary }}>
+      <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12, color: t.colors.text }}>
         {label}
       </Text>
     </View>
@@ -225,8 +247,8 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
         backgroundColor: `${t.colors.danger}22`,
         borderColor: t.colors.danger,
         borderWidth: 1,
-        borderRadius: 12,
-        padding: spacing(3),
+        borderRadius: softUI.radiusCard,
+        padding: spacing(4),
         margin: spacing(4),
         gap: spacing(2),
       }}
@@ -265,17 +287,17 @@ export function Centered({ children }: { children: React.ReactNode }) {
 
 const styles = StyleSheet.create({
   button: {
-    borderRadius: 14,
+    borderRadius: 999,
     paddingVertical: 14,
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 50,
   },
   input: {
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 16,
     minHeight: 48,

@@ -4,6 +4,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { Share } from 'react-native';
+import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
 import { supabase } from '@/lib/supabase';
 import type { Event, EventRsvp } from '@/lib/types';
 
@@ -63,6 +66,65 @@ export function useAllEvents(province?: string | null) {
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset,
     staleTime: 30_000,
+  });
+}
+
+function scopeQuery<T extends { or: (f: string) => T }>(q: T, province?: string | null): T {
+  return province && province !== 'Argentina'
+    ? q.or(`province.eq.${province},is_online.eq.true,province.is.null`)
+    : q;
+}
+
+/**
+ * Eventos que se solapan con [from, to) — para la vista calendario. Sin
+ * ends_at asumimos la duración típica. Incluye pasados (se puede navegar hacia atrás).
+ */
+export function useEventsInRange(from: Date, to: Date, province?: string | null) {
+  const fromIso = from.toISOString();
+  const toIso = to.toISOString();
+  return useQuery({
+    queryKey: ['events', 'range', fromIso, toIso, province ?? null],
+    queryFn: async (): Promise<Event[]> => {
+      const startedWindow = new Date(from.getTime() - ASSUMED_DURATION_MS).toISOString();
+      const q = supabase
+        .from('events')
+        .select('*')
+        .lt('starts_at', toIso)
+        .or(`ends_at.gte.${fromIso},and(ends_at.is.null,starts_at.gte.${startedWindow})`)
+        .order('starts_at', { ascending: true })
+        .limit(500);
+      const { data, error } = await scopeQuery(q, province);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Event[];
+    },
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** Búsqueda por título, lugar o descripción (pasados recientes + futuros). */
+export function useSearchEvents(term: string, province?: string | null) {
+  // Sacamos los caracteres que rompen la sintaxis de filtros de PostgREST.
+  const clean = term.replace(/[%,()*"\\]/g, ' ').trim();
+  return useQuery({
+    queryKey: ['events', 'search', clean.toLowerCase(), province ?? null],
+    enabled: clean.length >= 2,
+    queryFn: async (): Promise<Event[]> => {
+      const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
+      const like = `%${clean}%`;
+      const q = supabase
+        .from('events')
+        .select('*')
+        .gte('starts_at', since)
+        .or(`title.ilike."${like}",location.ilike."${like}",description.ilike."${like}"`)
+        .order('starts_at', { ascending: true })
+        .limit(60);
+      const { data, error } = await scopeQuery(q, province);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Event[];
+    },
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -212,5 +274,21 @@ export function useToggleRsvp() {
       void qc.invalidateQueries({ queryKey: ['event_rsvps', 'mine'] });
       void qc.invalidateQueries({ queryKey: ['event_rsvps', 'savers'] });
     },
+  });
+}
+
+/** Link público de un evento (landing en la web que abre la app si está instalada). */
+export function eventShareUrl(id: string): string {
+  return `https://programadoresargentina.com/app/events/${id}`;
+}
+
+/** Hoja nativa de compartir (igual que posts y perfiles). */
+export async function shareEvent(e: Pick<Event, 'id' | 'title' | 'starts_at' | 'is_online' | 'location' | 'province'>): Promise<void> {
+  const url = eventShareUrl(e.id);
+  const when = format(new Date(e.starts_at), "EEEE d 'de' MMMM, HH:mm 'hs'", { locale: es });
+  const where = e.is_online ? 'Online' : [e.location, e.province].filter(Boolean).join(', ') || 'Presencial';
+  await Share.share({
+    message: `${e.title}\n${when} · ${where}\n\nMiralo en IT Argentina: ${url}`,
+    url,
   });
 }

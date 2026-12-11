@@ -195,6 +195,7 @@ export interface ProfileUpdate {
   looking_for_work?: boolean;
   website?: string | null;
   avatar_key?: string | null;
+  cover_key?: string | null;
   show_presence?: boolean;
   push_preview?: boolean;
   job_skill_ids?: number[];

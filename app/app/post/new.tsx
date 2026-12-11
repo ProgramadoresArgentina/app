@@ -4,7 +4,7 @@
 import React from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { Body, Button, Centered, Screen, Title } from '@/components/ui';
-import { BackButton } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
 import { useSession } from '@/stores/session';
 import { errorMessage } from '@/features/community/hooks';
 import { useCreatePost } from '@/features/posts/hooks';
@@ -19,7 +19,7 @@ export default function NewPostScreen() {
     return (
       <Screen>
         <Stack.Screen options={{ headerShown: false }} />
-        <BackButton onPress={() => router.back()} />
+        <PageHeader onBack={() => router.back()} />
         <Centered>
           <Title style={{ fontSize: 20 }}>Solo para administradores</Title>
           <Body muted style={{ textAlign: 'center' }}>
@@ -33,7 +33,7 @@ export default function NewPostScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
-      <BackButton onPress={() => router.back()} bottomOffset={96} />
+      <PageHeader title="Nuevo post" onBack={() => router.back()} />
       <PostEditor
         primaryLabel="Publicar"
         saving={createPost.isPending && createPost.variables?.publish === true}

@@ -182,7 +182,7 @@ export function SoftSwitch({ value, onValueChange }: { value: boolean; onValueCh
       value={value}
       onValueChange={onValueChange}
       trackColor={{ false: 'rgba(255,255,255,0.12)', true: softUI.accent }}
-      thumbColor="#F2F2F4"
+      thumbColor={value ? softUI.bgMain : softUI.textPrimary}
       ios_backgroundColor="rgba(255,255,255,0.12)"
     />
   );

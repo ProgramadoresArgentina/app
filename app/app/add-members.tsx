@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { Body } from '@/components/ui';
-import { BackButton, PageHeader } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
 import { SearchBar } from '@/components/SearchBar';
 import { SelectedUserChips, UserRow } from '@/features/community/components/UserRow';
 import { useCommunityUsers, type CommunityUser } from '@/features/community/useCommunityUsers';
@@ -75,8 +75,7 @@ export default function AddMembers() {
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <PageHeader title="Agregar" />
-      <BackButton onPress={() => router.back()} bottomOffset={insets.bottom + 86} />
+      <PageHeader title="Agregar" onBack={() => router.back()} />
 
       <FlatList
         data={candidates}

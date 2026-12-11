@@ -7,10 +7,10 @@ import { Alert, Modal, ScrollView, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Body, Button, Centered, ErrorBanner, Input, Title } from '@/components/ui';
 import { CoinLoader } from '@/components/CoinLoader';
-import { BackButton, HeaderActionButton, PageHeader } from '@/components/PageHeader';
-import { SoftCard, SoftPillButton, SoftRow, SoftScreen } from '@/components/SoftUI';
-import { ProfileView } from '@/features/community/components/ProfileView';
-import { profileShareBody, ShareToChatSheet } from '@/features/chat/components/ShareToChatSheet';
+import { PageHeader } from '@/components/PageHeader';
+import { SoftCard, SoftRow, SoftScreen } from '@/components/SoftUI';
+import { GlassButton, ProfileActionButton, ProfileIconButton, ProfileView } from '@/features/community/components/ProfileView';
+import { shareProfile, useIsFollowing, useToggleFollow } from '@/features/social/hooks';
 import { softUI, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { useMediaUrl } from '@/lib/media';
@@ -123,11 +123,12 @@ export default function PublicProfileScreen() {
   const avatar = useMediaUrl(profile.data?.avatar_key);
 
   const [reportOpen, setReportOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const isMe = !!me && me.id === id;
   const isBlocked = (blocked.data ?? []).some((b) => b.blocked_id === id);
+  const { isFollowing } = useIsFollowing(id);
+  const toggleFollow = useToggleFollow();
 
   const startDm = () => {
     if (!id) return;
@@ -160,28 +161,7 @@ export default function PublicProfileScreen() {
   return (
     <SoftScreen style={{ paddingTop: 0 }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <BackButton onPress={() => router.back()} />
-      <PageHeader
-        rightActions={
-          <>
-            {profile.data ? (
-              <HeaderActionButton
-                icon="share-social-outline"
-                accessibilityLabel="Compartir perfil en un chat"
-                onPress={() => setShareOpen(true)}
-              />
-            ) : null}
-            {isMe ? (
-              <HeaderActionButton
-                icon="create-outline"
-                variant="accent"
-                accessibilityLabel="Editar mi perfil"
-                onPress={() => router.push('/settings/edit-profile')}
-              />
-            ) : null}
-          </>
-        }
-      />
+      {!profile.data ? <PageHeader onBack={() => router.back()} /> : null}
 
       {profile.isLoading ? (
         <Centered>
@@ -195,24 +175,53 @@ export default function PublicProfileScreen() {
         />
       ) : profile.data ? (
         <ScrollView
-          contentContainerStyle={{
-            paddingHorizontal: softUI.screenPadding,
-            paddingTop: spacing(5),
-            paddingBottom: spacing(8),
-          }}
+          contentContainerStyle={{ paddingBottom: spacing(10) }}
           showsVerticalScrollIndicator={false}
         >
-          {actionError ? <ErrorBanner message={actionError} /> : null}
-
-          <ProfileView profile={profile.data} avatarUrl={avatar.url}>
+          <ProfileView
+            profile={profile.data}
+            avatarUrl={avatar.url}
+            avatarLoading={avatar.isLoading}
+            topLeft={
+              <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={() => router.back()} />
+            }
+            topRight={
+              <GlassButton
+                icon="share-outline"
+                accessibilityLabel="Compartir perfil"
+                onPress={() => void shareProfile(profile.data!)}
+              />
+            }
+            actions={
+              isMe ? (
+                <ProfileActionButton label="Editar" onPress={() => router.push('/settings/edit-profile')} />
+              ) : (
+                <>
+                  <ProfileIconButton
+                    icon="mail-outline"
+                    accessibilityLabel="Enviar mensaje"
+                    onPress={startDm}
+                    disabled={isBlocked}
+                  />
+                  <ProfileActionButton
+                    primary={!isFollowing}
+                    label={isFollowing ? 'Siguiendo' : 'Seguir'}
+                    icon={isFollowing ? 'checkmark' : undefined}
+                    onPress={() =>
+                      id &&
+                      toggleFollow.mutate(
+                        { userId: id, follow: !isFollowing },
+                        { onError: (err) => setActionError(errorMessage(err)) }
+                      )
+                    }
+                  />
+                </>
+              )
+            }
+          >
+            {actionError ? <ErrorBanner message={actionError} /> : null}
             {!isMe ? (
               <View style={{ gap: 14 }}>
-                <SoftPillButton
-                  label="Enviar mensaje"
-                  icon="chatbubble-outline"
-                  onPress={startDm}
-                  style={{ marginHorizontal: 0, opacity: isBlocked ? 0.5 : 1 }}
-                />
                 {isBlocked ? (
                   <Body muted style={{ textAlign: 'center', fontSize: 13 }}>
                     Bloqueaste a esta persona. Desbloqueala para enviarle mensajes.
@@ -244,14 +253,6 @@ export default function PublicProfileScreen() {
             />
           ) : null}
         </ScrollView>
-      ) : null}
-
-      {profile.data ? (
-        <ShareToChatSheet
-          visible={shareOpen}
-          onClose={() => setShareOpen(false)}
-          body={profileShareBody(profile.data)}
-        />
       ) : null}
     </SoftScreen>
   );

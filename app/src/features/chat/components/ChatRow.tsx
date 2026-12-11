@@ -94,13 +94,9 @@ function RowAvatar({
             width: 14,
             height: 14,
             borderRadius: 7,
-            backgroundColor: softUI.accent,
+            backgroundColor: t.colors.success,
             borderWidth: 2,
-            borderColor: t.colors.background,
-            shadowColor: softUI.accent,
-            shadowOpacity: 0.9,
-            shadowRadius: 4,
-            shadowOffset: { width: 0, height: 0 },
+            borderColor: softUI.bgCard,
           }}
         />
       ) : null}
@@ -307,18 +303,23 @@ export function ChatRow({
         color={t.colors.neutral}
         onPress={() => void toggleMute()}
       />
-      <SwipeAction
-        icon={isGroup ? 'exit-outline' : 'trash-outline'}
-        label={isGroup ? 'Salir' : 'Eliminar'}
-        color={t.colors.danger}
-        onPress={handleSwipeLeaveOrDelete}
-      />
+      {/* De un grupo obligatorio (General) no se sale: la DB lo bloquea. */}
+      {!item.conversation.is_mandatory ? (
+        <SwipeAction
+          icon={isGroup ? 'exit-outline' : 'trash-outline'}
+          label={isGroup ? 'Salir' : 'Eliminar'}
+          color={t.colors.danger}
+          onPress={handleSwipeLeaveOrDelete}
+        />
+      ) : null}
     </View>
   );
 
   const previewText = (outboxPreview ?? chatPreview(item, userId)) || 'Mensaje';
 
   return (
+    // Card redondeada: el swipe y sus acciones quedan recortados adentro.
+    <View style={{ marginHorizontal: spacing(4), borderRadius: 20, overflow: 'hidden' }}>
     <ReanimatedSwipeable
       ref={swipeableRef}
       renderRightActions={selectMode ? undefined : renderRightActions}
@@ -344,8 +345,8 @@ export function ChatRow({
             alignItems: 'center',
             gap: spacing(3),
             paddingHorizontal: spacing(4),
-            paddingVertical: spacing(3),
-            backgroundColor: pressed ? t.colors.surface : t.colors.background,
+            paddingVertical: spacing(3.5),
+            backgroundColor: pressed ? softUI.bgCardHover : softUI.bgCard,
           }}>
             {hasUnread ? (
               <View style={{
@@ -371,9 +372,6 @@ export function ChatRow({
             <View style={{ flex: 1, gap: 2 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
                 {isPinned ? <Ionicons name="pin" size={13} color={t.colors.textMuted} style={{ marginRight: 2 }} /> : null}
-                {hasUnread ? (
-                  <Text style={{ fontFamily: fonts.pixel, fontSize: 11, color: softUI.accent }}>{'› '}</Text>
-                ) : null}
                 <GlitchTitle title={title} glitch={glitch} />
                 {isMuted ? <Ionicons name="notifications-off-outline" size={14} color={t.colors.textMuted} /> : null}
                 <Body muted style={{ fontSize: 12 }}>{when}</Body>
@@ -418,5 +416,6 @@ export function ChatRow({
         )}
       </Pressable>
     </ReanimatedSwipeable>
+    </View>
   );
 }

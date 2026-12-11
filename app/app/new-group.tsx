@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { Body, Input } from '@/components/ui';
-import { BackButton, PageHeader } from '@/components/PageHeader';
+import { PageHeader } from '@/components/PageHeader';
 import { SearchBar } from '@/components/SearchBar';
 import { SelectedUserChips, UserRow } from '@/features/community/components/UserRow';
 import { useCommunityUsers, type CommunityUser } from '@/features/community/useCommunityUsers';
@@ -134,7 +134,7 @@ export default function NewGroup() {
           value={isPublic}
           onValueChange={setIsPublic}
           trackColor={{ true: t.colors.action, false: t.colors.border }}
-          thumbColor="#fff"
+          thumbColor={isPublic ? softUI.bgMain : softUI.textPrimary}
         />
       </Pressable>
 
@@ -151,8 +151,7 @@ export default function NewGroup() {
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <PageHeader title="Nuevo grupo" />
-      <BackButton onPress={() => router.back()} bottomOffset={insets.bottom + 86} />
+      <PageHeader title="Nuevo grupo" onBack={() => router.back()} />
 
       <FlatList
         data={users}

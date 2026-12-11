@@ -60,6 +60,15 @@ export function usePresence(scope: string | 'global'): Set<string> {
 interface TypingEvent {
   user_id: string;
   name: string;
+  /** Opcional: clientes viejos no lo mandan. */
+  avatar_key?: string | null;
+}
+
+/** Alguien que está escribiendo (nunca yo). */
+export interface Typer {
+  id: string;
+  name: string;
+  avatarKey: string | null;
 }
 
 export interface TypingState {
@@ -69,109 +78,137 @@ export interface TypingState {
   notifyTyping: () => void;
 }
 
-/** Solo escucha — sin notifyTyping. Ideal para la lista de chats. */
-export function useTypingListener(conversationId: string): string[] {
+/**
+ * Un solo canal `typing:{id}` por conversación, compartido con conteo de
+ * referencias: la burbuja del Muro y el chat abierto escuchan la misma
+ * conversación a la vez, y el cliente de realtime devuelve el canal existente
+ * para un topic repetido (suscribirlo dos veces tira error y sacarlo desde un
+ * lado mataba al otro).
+ */
+interface TypingEntry {
+  channel: RealtimeChannel;
+  typers: Map<string, Typer & { expires: number }>;
+  subs: Set<() => void>;
+  refs: number;
+  timer: ReturnType<typeof setInterval>;
+}
+
+const typingRegistry = new Map<string, TypingEntry>();
+
+function acquireTyping(conversationId: string, userId: string): TypingEntry {
+  const existing = typingRegistry.get(conversationId);
+  if (existing) {
+    existing.refs += 1;
+    return existing;
+  }
+  const channel = supabase.channel(`typing:${conversationId}`, {
+    config: { broadcast: { self: false } },
+  });
+  const entry: TypingEntry = {
+    channel,
+    typers: new Map(),
+    subs: new Set(),
+    refs: 1,
+    // Expiración: barrido liviano cada segundo.
+    timer: setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      const next = new Map(entry.typers);
+      for (const [key, value] of next) {
+        if (value.expires <= now) {
+          next.delete(key);
+          changed = true;
+        }
+      }
+      if (changed) {
+        entry.typers = next;
+        entry.subs.forEach((fn) => fn());
+      }
+    }, 1000),
+  };
+  channel.on('broadcast', { event: 'typing' }, (msg) => {
+    const ev = msg.payload as TypingEvent;
+    if (!ev.user_id || ev.user_id === userId) return;
+    const next = new Map(entry.typers);
+    next.set(ev.user_id, {
+      id: ev.user_id,
+      name: ev.name,
+      avatarKey: ev.avatar_key ?? null,
+      expires: Date.now() + TYPING_EXPIRE_MS,
+    });
+    entry.typers = next;
+    entry.subs.forEach((fn) => fn());
+  });
+  channel.subscribe();
+  typingRegistry.set(conversationId, entry);
+  return entry;
+}
+
+function releaseTyping(conversationId: string) {
+  const entry = typingRegistry.get(conversationId);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs > 0) return;
+  clearInterval(entry.timer);
+  typingRegistry.delete(conversationId);
+  void supabase.removeChannel(entry.channel);
+}
+
+/** Quiénes escriben en la conversación + el canal compartido (para emitir). */
+function useTypingEntry(conversationId: string) {
   const userId = useSession((s) => s.session?.user.id);
-  const [typing, setTyping] = useState<Map<string, { name: string; expires: number }>>(new Map());
+  const [typers, setTypers] = useState<Typer[]>([]);
+  const entryRef = useRef<TypingEntry | null>(null);
 
   useEffect(() => {
     if (!userId) return;
-    const channel = supabase.channel(`typing:${conversationId}`, {
-      config: { broadcast: { self: false } },
-    });
-    channel.on('broadcast', { event: 'typing' }, (msg) => {
-      const ev = msg.payload as TypingEvent;
-      if (!ev.user_id || ev.user_id === userId) return;
-      setTyping((prev) => {
-        const next = new Map(prev);
-        next.set(ev.user_id, { name: ev.name, expires: Date.now() + TYPING_EXPIRE_MS });
-        return next;
-      });
-    });
-    channel.subscribe();
-
-    const interval = setInterval(() => {
-      setTyping((prev) => {
-        const now = Date.now();
-        let changed = false;
-        const next = new Map(prev);
-        for (const [key, value] of next) {
-          if (value.expires <= now) { next.delete(key); changed = true; }
-        }
-        return changed ? next : prev;
-      });
-    }, 1000);
-
+    const entry = acquireTyping(conversationId, userId);
+    entryRef.current = entry;
+    const sync = () =>
+      setTypers(Array.from(entry.typers.values()).map(({ id, name, avatarKey }) => ({ id, name, avatarKey })));
+    entry.subs.add(sync);
+    sync();
     return () => {
-      clearInterval(interval);
-      void supabase.removeChannel(channel);
+      entry.subs.delete(sync);
+      entryRef.current = null;
+      releaseTyping(conversationId);
     };
   }, [conversationId, userId]);
 
-  return Array.from(typing.values()).map((t) => t.name);
+  return { typers, entryRef, userId };
+}
+
+/** Solo escucha, con avatar: burbujas del Muro. */
+export function useTypingUsers(conversationId: string): Typer[] {
+  return useTypingEntry(conversationId).typers;
+}
+
+/** Solo escucha — sin notifyTyping. Ideal para la lista de chats. */
+export function useTypingListener(conversationId: string): string[] {
+  const { typers } = useTypingEntry(conversationId);
+  return typers.map((t) => t.name);
 }
 
 export function useTyping(conversationId: string): TypingState {
-  const userId = useSession((s) => s.session?.user.id);
+  const { typers, entryRef, userId } = useTypingEntry(conversationId);
   const displayName = useSession((s) => s.profile?.display_name ?? '');
-  const [typing, setTyping] = useState<Map<string, { name: string; expires: number }>>(new Map());
-  const channelRef = useRef<RealtimeChannel | null>(null);
+  const avatarKey = useSession((s) => s.profile?.avatar_key ?? null);
   const lastSentRef = useRef(0);
-
-  useEffect(() => {
-    if (!userId) return;
-    const channel = supabase.channel(`typing:${conversationId}`, {
-      config: { broadcast: { self: false } },
-    });
-    channel.on('broadcast', { event: 'typing' }, (msg) => {
-      const ev = msg.payload as TypingEvent;
-      if (!ev.user_id || ev.user_id === userId) return;
-      setTyping((prev) => {
-        const next = new Map(prev);
-        next.set(ev.user_id, { name: ev.name, expires: Date.now() + TYPING_EXPIRE_MS });
-        return next;
-      });
-    });
-    channel.subscribe();
-    channelRef.current = channel;
-
-    // Expiración: barrido liviano cada segundo.
-    const interval = setInterval(() => {
-      setTyping((prev) => {
-        const now = Date.now();
-        let changed = false;
-        const next = new Map(prev);
-        for (const [key, value] of next) {
-          if (value.expires <= now) {
-            next.delete(key);
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }, 1000);
-
-    return () => {
-      clearInterval(interval);
-      channelRef.current = null;
-      void supabase.removeChannel(channel);
-    };
-  }, [conversationId, userId]);
 
   const notifyTyping = useCallback(() => {
     const now = Date.now();
     if (now - lastSentRef.current < TYPING_THROTTLE_MS) return;
     lastSentRef.current = now;
-    if (!userId || !channelRef.current) return;
-    void channelRef.current.send({
+    if (!userId || !entryRef.current) return;
+    void entryRef.current.channel.send({
       type: 'broadcast',
       event: 'typing',
-      payload: { user_id: userId, name: displayName } satisfies TypingEvent,
+      payload: { user_id: userId, name: displayName, avatar_key: avatarKey } satisfies TypingEvent,
     });
-  }, [userId, displayName]);
+  }, [userId, displayName, avatarKey, entryRef]);
 
   return {
-    typingNames: Array.from(typing.values()).map((t) => t.name),
+    typingNames: typers.map((t) => t.name),
     notifyTyping,
   };
 }

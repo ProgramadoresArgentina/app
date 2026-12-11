@@ -3,7 +3,6 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   Alert,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -23,8 +22,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useQuery } from '@tanstack/react-query';
 import { format, formatDistanceToNowStrict } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -207,6 +206,21 @@ function ForwardModal({
   );
 }
 
+/**
+ * Espacio inferior que sigue al teclado cuadro a cuadro (react-native-keyboard-controller).
+ * Alto = max(teclado, home indicator): al abrir/cerrar el teclado la barra de
+ * escritura se mueve en un solo movimiento continuo, sin saltos.
+ */
+function KeyboardSpacer() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = insets.bottom;
+  const { height } = useReanimatedKeyboardAnimation(); // 0 → -altoTeclado
+  const style = useAnimatedStyle(() => ({
+    height: Math.max(-height.value, bottomInset),
+  }));
+  return <Animated.View style={style} />;
+}
+
 function RequestAccessBar({ conversationId }: { conversationId: string }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -228,7 +242,7 @@ function RequestAccessBar({ conversationId }: { conversationId: string }) {
       style={{
         paddingHorizontal: spacing(4),
         paddingTop: spacing(3),
-        paddingBottom: Math.max(insets.bottom, 12),
+        paddingBottom: 12, // el home indicator lo cubre KeyboardSpacer
         borderTopWidth: StyleSheet.hairlineWidth,
         borderTopColor: t.colors.border,
         backgroundColor: t.colors.surface,
@@ -267,6 +281,7 @@ function RequestAccessBar({ conversationId }: { conversationId: string }) {
 export default function ChatRoom() {
   const t = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id, scrollTo } = useLocalSearchParams<{ id: string; scrollTo?: string }>();
   const conversationId = id ?? '';
   const userId = useSession((s) => s.session?.user.id);
@@ -514,110 +529,67 @@ export default function ChatRoom() {
 
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-    <LinearGradient
-      colors={['#10132A', '#0D1020', '#131828']}
-      locations={[0, 0.5, 1]}
-      style={{ flex: 1 }}
-    >
+    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* Header premium — rounded dark card */}
-      <View style={{ paddingHorizontal: 12, paddingTop: spacing(13) - 8, paddingBottom: 6 }}>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            backgroundColor: '#1C1F2E',
-            borderRadius: 22,
-            paddingVertical: 10,
-            paddingHorizontal: 14,
-            gap: 10,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.3,
-            shadowRadius: 12,
-            elevation: 8,
-          }}
+      {/* Header: volver a la izquierda y, pegado a él, nombre + estado
+          (alineados a la izquierda); avatar a la derecha. Nombre y avatar abren la info de la conversación. */}
+      <View style={[styles.header, { paddingTop: insets.top + spacing(1) }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Volver"
+          onPress={() => router.back()}
+          hitSlop={8}
+          style={({ pressed }) => [styles.headerCircle, { opacity: pressed ? 0.7 : 1 }]}
         >
-          <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={() => router.back()} hitSlop={10}>
-            <Ionicons name="chevron-back" size={24} color="#fff" />
-          </Pressable>
+          <Ionicons name="chevron-back" size={22} color={softUI.textPrimary} />
+        </Pressable>
 
-          {/* Overlapping avatars + name */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ver información de la conversación"
-            onPress={() => router.push(`/chat/${conversationId}/info`)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
-          >
-            {/* Avatar stack: main + secondary overlap */}
-            <View style={{ width: 44, height: 36 }}>
-              <View style={{ position: 'absolute', left: 0, top: 0 }}>
-                <KeyAvatar
-                  name={title}
-                  avatarKey={isGroup ? conversation?.avatar_key : otherMember?.profile.avatar_key}
-                  size={36}
-                />
-              </View>
-              {isGroup && members && members.length > 1 ? (
-                <View
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    bottom: 0,
-                    borderRadius: 10,
-                    borderWidth: 2,
-                    borderColor: '#1C1F2E',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <KeyAvatar
-                    name={members[1]?.profile.display_name ?? ''}
-                    avatarKey={members[1]?.profile.avatar_key}
-                    size={20}
-                  />
-                </View>
-              ) : null}
-            </View>
-
-            <View style={{ flex: 1, justifyContent: 'center' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Text numberOfLines={1} style={{ fontFamily: fonts.bodyMedium, fontSize: 15, color: '#fff', flexShrink: 1 }}>
-                  {title}
-                </Text>
-                {isMuted ? (
-                  <Ionicons name="notifications-off-outline" size={14} color="rgba(255,255,255,0.5)" />
-                ) : null}
-              </View>
-              {subtitle ? (
-                <Text numberOfLines={1} style={{ fontFamily: fonts.body, fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>
-                  {subtitle}
-                </Text>
-              ) : null}
-            </View>
-          </Pressable>
-
-          {/* Visibilidad del grupo / balanceo visual en DMs */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ver información de la conversación"
+          onPress={() => router.push(`/chat/${conversationId}/info`)}
+          style={{ flex: 1, alignItems: 'flex-start', justifyContent: 'center', gap: 2 }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+            <Text numberOfLines={1} style={styles.headerTitle}>
+              {title}
+            </Text>
+            {isMuted ? (
+              <Ionicons name="notifications-off-outline" size={14} color={softUI.textSecondary} />
+            ) : null}
+          </View>
           {isGroup && conversation ? (
-            <View style={{ alignItems: 'flex-end', gap: 2 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: conversation.is_public ? 'rgba(76,175,80,0.15)' : 'rgba(117,170,219,0.15)', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: conversation.is_public ? '#4CAF50' : '#75AADB' }} />
-                <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: conversation.is_public ? '#4CAF50' : '#75AADB' }}>
-                  {conversation.is_public ? 'Público' : 'Privado'}
-                </Text>
-              </View>
-              <Text style={{ fontFamily: fonts.body, fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
-                {members ? `${members.length} ${members.length === 1 ? 'persona' : 'personas'}` : ''}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Ionicons
+                name={conversation.is_public ? 'globe-outline' : 'lock-closed-outline'}
+                size={11}
+                color={softUI.textSecondary}
+              />
+              <Text numberOfLines={1} style={styles.headerSubtitle}>
+                {conversation.is_public ? 'Público' : 'Privado'}
+                {subtitle ? ` · ${subtitle}` : ''}
               </Text>
             </View>
-          ) : (
-            <View style={{ width: 34 }} />
-          )}
-        </View>
+          ) : subtitle ? (
+            <Text numberOfLines={1} style={styles.headerSubtitle}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ver información de la conversación"
+          onPress={() => router.push(`/chat/${conversationId}/info`)}
+          hitSlop={6}
+        >
+          <KeyAvatar
+            name={title}
+            avatarKey={isGroup ? conversation?.avatar_key : otherMember?.profile.avatar_key}
+            size={40}
+          />
+        </Pressable>
       </View>
 
       {/* Banner de mensaje fijado — siempre arriba de la lista; el texto
@@ -628,20 +600,19 @@ export default function ChatRoom() {
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            backgroundColor: t.colors.surface,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: t.colors.border,
-            borderLeftWidth: 3,
-            borderLeftColor: softUI.accent,
+            backgroundColor: softUI.bgCard,
+            borderRadius: 18,
+            marginHorizontal: spacing(3),
+            marginBottom: spacing(2),
             paddingHorizontal: spacing(4),
-            paddingVertical: spacing(2),
-            gap: spacing(2),
+            paddingVertical: spacing(2.5),
+            gap: spacing(3),
           }}
         >
-          <Ionicons name="pin" size={16} color={softUI.accent} />
+          <Ionicons name="pin" size={16} color={softUI.textPrimary} />
           <View style={{ flex: 1, gap: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 11, color: softUI.accent }}>
+              <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12, color: softUI.textPrimary }}>
                 Mensaje fijado
               </Text>
               {conversation?.pinned_message_expires_at ? (
@@ -672,15 +643,15 @@ export default function ChatRoom() {
           onRetry={() => void messagesQuery.refetch()}
         />
       ) : messagesQuery.error && messages.length > 0 ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2), backgroundColor: '#1a1a1a', paddingHorizontal: spacing(4), paddingVertical: spacing(2) }}>
-          <Ionicons name="cloud-offline-outline" size={13} color="#888" />
-          <Text style={{ fontFamily: fonts.body, fontSize: 12, color: '#888' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2), backgroundColor: softUI.bgCard, borderRadius: 999, alignSelf: 'center', marginBottom: spacing(2), paddingHorizontal: spacing(4), paddingVertical: spacing(1.5) }}>
+          <Ionicons name="cloud-offline-outline" size={13} color={softUI.textSecondary} />
+          <Text style={{ fontFamily: fonts.body, fontSize: 12, color: softUI.textSecondary }}>
             Sin conexión · mostrando historial guardado
           </Text>
         </View>
       ) : null}
 
-      <View style={{ flex: 1, marginHorizontal: 8, borderRadius: 20, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.04)' }}>
+      <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
           <FlatList
             ref={listRef}
@@ -736,16 +707,16 @@ export default function ChatRoom() {
                 alignItems: 'center',
                 gap: spacing(1),
                 opacity: pressed ? 0.85 : 1,
-                shadowColor: t.colors.primary,
+                shadowColor: softUI.bgMain,
                 shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.4,
+                shadowOpacity: 0.5,
                 shadowRadius: 8,
                 elevation: 6,
               })}
             >
-              <Ionicons name="chevron-down" size={16} color="#0E1116" />
+              <Ionicons name="chevron-down" size={16} color={softUI.bgMain} />
               {unreadLeft > 0 ? (
-                <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: '#0E1116' }}>
+                <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: softUI.bgMain }}>
                   {unreadLeft > 99 ? '99+' : unreadLeft} nuevo{unreadLeft !== 1 ? 's' : ''}
                 </Text>
               ) : null}
@@ -773,13 +744,41 @@ export default function ChatRoom() {
         )}
       </View>
 
+      <KeyboardSpacer />
+
       <ForwardModal message={forwarding} onClose={() => setForwarding(null)} />
-    </LinearGradient>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+    paddingHorizontal: spacing(4),
+    paddingBottom: spacing(3),
+    backgroundColor: softUI.bgMain,
+  },
+  headerCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: softUI.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 16,
+    color: softUI.textPrimary,
+    flexShrink: 1,
+  },
+  headerSubtitle: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: softUI.textSecondary,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
