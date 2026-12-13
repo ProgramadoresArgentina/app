@@ -1,11 +1,12 @@
 /**
  * Tab Perfil: el perfil propio. Arriba: tu @usuario, compartir y cerrar
- * sesión. Acciones: editar perfil; en Posts, el composer del muro. En Info: beneficios,
- * privacidad, moderación (admin) y almacenamiento.
+ * sesión. Acciones: editar perfil; en Publicaciones: completar perfil, el
+ * composer del muro y "Seguí también a:". En Info: privacidad, moderación
+ * (admin) y almacenamiento.
  */
 import { StartCard } from '@/features/social/components/StartCard';
 import React, { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
@@ -25,10 +26,17 @@ import { clearAll } from '@/lib/db';
 import { queryClient } from '@/lib/queryClient';
 import { errorMessage } from '@/features/community/hooks';
 import { TAB_BAR_SPACE } from '@/components/FloatingTabBar';
+import { CompleteProfileCard } from '@/features/community/components/CompleteProfileCard';
+import { PeopleToFollow } from '@/features/social/components/PeopleToFollow';
+import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 
 export default function MyProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((ev) => {
+    scrollY.value = ev.contentOffset.y;
+  });
   const profile = useSession((s) => s.profile);
   const avatar = useMediaUrl(profile?.avatar_key);
 
@@ -51,7 +59,9 @@ export default function MyProfileScreen() {
 
   return (
     <SoftScreen style={{ paddingTop: 0 }}>
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE + spacing(10) }}
         showsVerticalScrollIndicator={false}
       >
@@ -71,6 +81,7 @@ export default function MyProfileScreen() {
 
         {profile ? (
           <ProfileView
+            scrollY={scrollY}
             profile={profile}
             avatarUrl={avatar.url}
             avatarLoading={avatar.isLoading}
@@ -92,18 +103,18 @@ export default function MyProfileScreen() {
               </>
             }
             actions={<ProfileActionButton label="Editar" gradient onPress={() => router.push('/settings/edit-profile')} />}
-            postsHeader={<StartCard />}
+            postsHeader={
+              <>
+                <CompleteProfileCard />
+                <StartCard />
+                {/* Descubrir gente (mismo margen que las publicaciones) */}
+                <View style={{ marginHorizontal: -spacing(4) }}>
+                  <PeopleToFollow />
+                </View>
+              </>
+            }
           >
             <View>
-              <SoftSectionLabel>Sobre la app</SoftSectionLabel>
-              <SoftCard>
-                <SoftRow
-                  icon="sparkles-outline"
-                  label="Beneficios de la app"
-                  onPress={() => router.push('/benefits')}
-                />
-              </SoftCard>
-
               <SoftSectionLabel>Privacidad</SoftSectionLabel>
               <SoftCard>
                 <SoftRow
@@ -158,7 +169,7 @@ export default function MyProfileScreen() {
             </View>
           </ProfileView>
         ) : null}
-      </ScrollView>
+      </Animated.ScrollView>
     </SoftScreen>
   );
 }

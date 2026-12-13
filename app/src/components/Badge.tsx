@@ -37,31 +37,6 @@ export function CountBadge({
   );
 }
 
-/** Chip chico neutro (ej. rol, "Admin"). Nombre heredado del estilo pixel anterior. */
-export function PixelTag({ label }: { label: string }) {
-  return (
-    <View
-      style={{
-        backgroundColor: softUI.bgCardHover,
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        alignSelf: 'flex-start',
-      }}
-    >
-      <Text
-        style={{
-          fontFamily: fonts.bodyMedium,
-          fontSize: 10,
-          color: softUI.textSecondary,
-        }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-}
-
 /** Marca de mención "@". */
 export function MentionBadge({ size = 22 }: { size?: number }) {
   const t = useTheme();

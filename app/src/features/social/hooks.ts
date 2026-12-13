@@ -12,6 +12,7 @@ import { Share } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { compressImage, getUploadUrl } from '@/lib/media';
 import { useSession } from '@/stores/session';
+import { showToast } from '@/components/Toast';
 import type { Profile } from '@/lib/types';
 
 export type WallAuthor = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_key'>;
@@ -23,6 +24,8 @@ export interface WallComment {
   body: string;
   created_at: string;
   author: WallAuthor | null;
+  /** Me gusta del comentario (columna con contador; 0 si no está). */
+  likes_count?: number;
 }
 
 export interface WallPost {
@@ -119,6 +122,17 @@ export function useToggleFollow() {
         ? await supabase.from('follows').insert({ follower_id: me, followee_id: userId })
         : await supabase.from('follows').delete().match({ follower_id: me, followee_id: userId });
       if (error && error.code !== '23505') throw new Error(error.message);
+      // Para el aviso: nombre y avatar de la persona.
+      const { data } = await supabase.from('profiles').select('display_name, avatar_key').eq('id', userId).maybeSingle();
+      return data as { display_name: string; avatar_key: string | null } | null;
+    },
+    onSuccess: (who, { follow }) => {
+      const name = who?.display_name ?? 'esta persona';
+      showToast(
+        follow
+          ? { title: `Ahora seguís a ${name}`, subtitle: 'Vas a ver sus publicaciones en tu Muro.', avatarKey: who?.avatar_key, avatarName: name }
+          : { title: `Dejaste de seguir a ${name}`, subtitle: 'Ya no vas a ver sus publicaciones en Siguiendo.', icon: 'person-remove-outline' }
+      );
     },
     // Optimista: el botón cambia al toque.
     onMutate: async ({ userId, follow }) => {
@@ -146,6 +160,38 @@ export interface ProfileCounts {
   posts: number;
   followers: number;
   following: number;
+}
+
+export interface FollowListUser {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_key: string | null;
+  tech_stack: string[] | null;
+  province: string | null;
+}
+
+const FOLLOW_PAGE = 30;
+
+/** Seguidores o seguidos de un usuario, de a 30 (scroll infinito), más recientes primero. */
+export function useFollowList(userId: string | undefined, type: 'followers' | 'following') {
+  return useInfiniteQuery({
+    queryKey: ['follows', 'list', type, userId],
+    enabled: !!userId,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }): Promise<FollowListUser[]> => {
+      const cols = 'id, username, display_name, avatar_key, tech_stack, province';
+      const q =
+        type === 'followers'
+          ? supabase.from('follows').select(`created_at, user:profiles!follows_follower_id_fkey(${cols})`).eq('followee_id', userId as string)
+          : supabase.from('follows').select(`created_at, user:profiles!follows_followee_id_fkey(${cols})`).eq('follower_id', userId as string);
+      const { data, error } = await q.order('created_at', { ascending: false }).range(pageParam, pageParam + FOLLOW_PAGE - 1);
+      if (error) throw new Error(error.message);
+      return ((data ?? []) as unknown as { user: FollowListUser | null }[]).map((r) => r.user).filter((u): u is FollowListUser => !!u);
+    },
+    getNextPageParam: (last, all) => (last.length === FOLLOW_PAGE ? all.length * FOLLOW_PAGE : undefined),
+    staleTime: 30_000,
+  });
 }
 
 export function useProfileCounts(userId: string | undefined) {
@@ -196,6 +242,62 @@ export function useWallPosts(scope: WallScope) {
     },
     getNextPageParam: (last) => (last.items.length === PAGE ? last.page + 1 : undefined),
     staleTime: 30_000,
+  });
+}
+
+/** Comentario mostrado en la línea de tiempo: el comentario + la publicación a la que responde. */
+export interface CommentActivity {
+  id: string;
+  post_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  author: WallAuthor | null;
+  post: {
+    id: string;
+    author_id: string;
+    body: string | null;
+    image_key: string | null;
+    created_at: string;
+    author: WallAuthor | null;
+  } | null;
+}
+
+/**
+ * Comentarios recientes para la línea de tiempo (Muro y perfil).
+ * - userId: los comentarios de esa persona (perfil).
+ * - scope: 'following' = de la gente que seguís + los tuyos; 'all' = todos.
+ * No incluye comentarios en tus propias publicaciones hechos por vos.
+ */
+export function useCommentActivity(opts: { userId?: string; scope?: WallScope }) {
+  const me = useSession((s) => s.session?.user.id);
+  const following = useFollowingIds();
+  const authorIds = opts.userId
+    ? [opts.userId]
+    : opts.scope === 'following' && me
+      ? [me, ...(following.data ?? [])]
+      : null;
+  return useQuery({
+    queryKey: ['wall', 'comment-activity', opts.userId ?? opts.scope ?? 'all', authorIds?.slice().sort().join(',') ?? 'all'],
+    enabled: !!me && (!!opts.userId || opts.scope === 'all' || following.isSuccess),
+    staleTime: 30_000,
+    queryFn: async (): Promise<CommentActivity[]> => {
+      let q = supabase
+        .from('wall_comments')
+        .select(
+          `id, post_id, author_id, body, created_at, author:profiles!wall_comments_author_id_fkey(${AUTHOR}), ` +
+            `post:wall_posts!inner(id, author_id, body, image_key, created_at, author:profiles!wall_posts_author_id_fkey(${AUTHOR}))`
+        )
+        .order('created_at', { ascending: false })
+        .limit(40);
+      if (authorIds) q = q.in('author_id', authorIds);
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      const rows = (data ?? []) as unknown as (Omit<CommentActivity, 'post'> & { post: CommentActivity['post'] | CommentActivity['post'][] })[];
+      return rows
+        .map((r) => ({ ...r, post: Array.isArray(r.post) ? (r.post[0] ?? null) : r.post }))
+        .filter((r) => r.post && r.post.author_id !== r.author_id);
+    },
   });
 }
 
@@ -344,14 +446,70 @@ export function usePostComments(postId: string | undefined) {
     queryKey: ['wall_comments', postId],
     enabled: !!postId,
     queryFn: async (): Promise<WallComment[]> => {
+      const base = `id, post_id, author_id, body, created_at, author:profiles!wall_comments_author_id_fkey(${AUTHOR})`;
+      const fetch = (cols: string) =>
+        supabase.from('wall_comments').select(cols).eq('post_id', postId as string).order('created_at', { ascending: true }).limit(200);
+      let res = await fetch(`${base}, likes_count`);
+      // Base sin la columna todavía: seguimos sin contador.
+      if (res.error?.code === '42703') res = await fetch(base);
+      if (res.error) throw new Error(res.error.message);
+      const list = (res.data ?? []) as unknown as WallComment[];
+      // Como en Instagram: los más likeados arriba; a igualdad, en orden de llegada.
+      // Se ordena al cargar (no al tocar el corazón, para que no salten).
+      return list
+        .map((c, i) => ({ c, i }))
+        .sort((a, b) => (b.c.likes_count ?? 0) - (a.c.likes_count ?? 0) || a.i - b.i)
+        .map((x) => x.c);
+    },
+  });
+}
+
+/** IDs de los comentarios del post a los que les di me gusta. */
+export function useMyCommentLikes(postId: string | undefined) {
+  const me = myId();
+  return useQuery({
+    queryKey: ['wall_comment_likes', postId, me],
+    enabled: !!postId && !!me,
+    queryFn: async (): Promise<string[]> => {
       const { data, error } = await supabase
-        .from('wall_comments')
-        .select(`id, post_id, author_id, body, created_at, author:profiles!wall_comments_author_id_fkey(${AUTHOR})`)
-        .eq('post_id', postId as string)
-        .order('created_at', { ascending: true })
-        .limit(200);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as unknown as WallComment[];
+        .from('wall_comment_likes')
+        .select('comment_id, comment:wall_comments!inner(post_id)')
+        .eq('user_id', me as string)
+        .eq('comment.post_id', postId as string);
+      if (error) return []; // tabla todavía no creada: sin likes
+      return (data ?? []).map((r) => r.comment_id as string);
+    },
+  });
+}
+
+export function useToggleCommentLike() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ commentId, like }: { commentId: string; postId: string; like: boolean }) => {
+      const me = myId();
+      if (!me) throw new Error('No hay sesión activa');
+      const { error } = like
+        ? await supabase.from('wall_comment_likes').insert({ comment_id: commentId, user_id: me })
+        : await supabase.from('wall_comment_likes').delete().match({ comment_id: commentId, user_id: me });
+      if (error && error.code !== '23505') throw new Error(error.message);
+    },
+    // Optimista: corazón y contador al toque, sin reordenar la lista.
+    onMutate: ({ commentId, postId, like }) => {
+      const likesKey = ['wall_comment_likes', postId, myId()];
+      const commentsKey = ['wall_comments', postId];
+      const prevLikes = qc.getQueryData<string[]>(likesKey);
+      const prevComments = qc.getQueryData<WallComment[]>(commentsKey);
+      qc.setQueryData<string[]>(likesKey, (old = []) => (like ? [...new Set([...old, commentId])] : old.filter((id) => id !== commentId)));
+      qc.setQueryData<WallComment[]>(commentsKey, (old) =>
+        old?.map((c) => (c.id === commentId ? { ...c, likes_count: Math.max(0, (c.likes_count ?? 0) + (like ? 1 : -1)) } : c))
+      );
+      return { likesKey, commentsKey, prevLikes, prevComments };
+    },
+    onError: (_e, _v, ctx) => {
+      showToast({ title: 'No se pudo guardar el me gusta', subtitle: 'Probá de nuevo en un rato.', icon: 'alert-circle-outline' });
+      if (!ctx) return;
+      qc.setQueryData(ctx.likesKey, ctx.prevLikes);
+      qc.setQueryData(ctx.commentsKey, ctx.prevComments);
     },
   });
 }
@@ -368,6 +526,7 @@ export function useAddComment() {
       if (error) throw new Error(error.message);
     },
     onSuccess: (_d, { postId }) => {
+      showToast({ title: 'Comentario publicado', subtitle: 'Le avisamos a quien publicó. Si te responden con @, te llega a vos.', icon: 'chatbubble-outline' });
       void qc.invalidateQueries({ queryKey: ['wall_comments', postId] });
       void qc.invalidateQueries({ queryKey: ['wall'] });
     },

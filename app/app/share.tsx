@@ -6,7 +6,7 @@
  * dev build; este receptor cubre el flujo vía deep link.
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Avatar, Body, Centered, ErrorBanner, Screen, Title } from '@/components/ui';
 import { fonts, spacing, useTheme } from '@/theme';
@@ -14,6 +14,7 @@ import { useChats } from '@/features/chat/useChats';
 import { sendTextMessage } from '@/lib/sendQueue';
 import { errorMessage } from '@/features/community/hooks';
 import type { ChatListItem } from '@/lib/types';
+import { ListSkeleton } from '@/components/Skeletons';
 
 function chatTitle(item: ChatListItem): string {
   if (item.conversation.type === 'dm') return item.other_member?.display_name ?? 'Chat directo';
@@ -77,10 +78,7 @@ export default function ShareScreen() {
       {error ? <ErrorBanner message={error} /> : null}
 
       {chats.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando tus chats…</Body>
-        </Centered>
+        <ListSkeleton rows={7} />
       ) : chats.isError ? (
         <ErrorBanner
           message={`No pudimos cargar tus chats: ${errorMessage(chats.error)}`}

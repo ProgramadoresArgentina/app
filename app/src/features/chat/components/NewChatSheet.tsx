@@ -16,6 +16,7 @@ import { useCommunityUsers, type CommunityUser } from '@/features/community/useC
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { useSession } from '@/stores/session';
 
 export function NewChatSheet({
   visible,
@@ -26,6 +27,7 @@ export function NewChatSheet({
 }) {
   const t = useTheme();
   const router = useRouter();
+  const isSubscriber = useSession((s) => s.profile?.is_subscriber ?? false);
   const { query, setQuery, users, isSearch, searching, loading, loadMore } =
     useCommunityUsers(visible);
   const [creatingId, setCreatingId] = useState<string | null>(null);
@@ -70,6 +72,9 @@ export function NewChatSheet({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Crear grupo"
+            accessibilityState={{ disabled: !isSubscriber }}
+            accessibilityHint={isSubscriber ? undefined : 'Crear grupos es para suscriptores'}
+            disabled={!isSubscriber}
             onPress={() => {
               onClose();
               router.push('/new-group');
@@ -80,7 +85,7 @@ export function NewChatSheet({
               gap: spacing(3),
               paddingHorizontal: spacing(4),
               paddingVertical: spacing(2.5),
-              opacity: pressed ? 0.6 : 1,
+              opacity: !isSubscriber ? 0.45 : pressed ? 0.6 : 1,
             })}
           >
             <View
@@ -97,7 +102,9 @@ export function NewChatSheet({
             </View>
             <View style={{ flex: 1 }}>
               <Body style={{ fontFamily: fonts.bodyMedium, fontSize: 15 }}>Crear grupo</Body>
-              <Body muted style={{ fontSize: 13 }}>Sumá a varios miembros de una</Body>
+              <Body muted style={{ fontSize: 13 }}>
+                {isSubscriber ? 'Sumá a varios miembros de una' : 'Crear grupos es para suscriptores'}
+              </Body>
             </View>
             <Ionicons name="chevron-forward" size={18} color={t.colors.textMuted} />
           </Pressable>

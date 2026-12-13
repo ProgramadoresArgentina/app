@@ -8,6 +8,7 @@ import { Share } from 'react-native';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/components/Toast';
 import type { Event, EventRsvp } from '@/lib/types';
 
 const PAGE_SIZE = 20;
@@ -233,10 +234,35 @@ export function useCreateEvent() {
   });
 }
 
+/** Editar un evento propio (la base solo deja al creador: events_update_own). */
+export function useUpdateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...input }: CreateEventInput & { id: string }): Promise<Event> => {
+      const { data, error } = await supabase
+        .from('events')
+        .update({
+          ...input,
+          description: input.description ?? null,
+          location: input.location ?? null,
+          link: input.link ?? null,
+        })
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Event;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['events'] });
+    },
+  });
+}
+
 export function useToggleRsvp() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ eventId, notify }: { eventId: string; notify: boolean }) => {
+    mutationFn: async ({ eventId, notify }: { eventId: string; notify: boolean }): Promise<'saved' | 'removed'> => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('No hay sesión activa.');
 
@@ -256,6 +282,7 @@ export function useToggleRsvp() {
             .delete()
             .eq('event_id', eventId)
             .eq('user_id', user.id);
+          return 'removed';
         } else {
           // Update notify preference
           await supabase
@@ -269,8 +296,14 @@ export function useToggleRsvp() {
           .from('event_rsvps')
           .insert({ event_id: eventId, user_id: user.id, status: 'going', notify });
       }
+      return notify ? 'saved' : 'removed';
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      showToast(
+        result === 'saved'
+          ? { title: 'Evento guardado', subtitle: 'Te avisamos 1 hora antes de que empiece. Lo tenés en Guardados.', icon: 'bookmark' }
+          : { title: 'Lo sacaste de Guardados', subtitle: 'Ya no te vamos a avisar antes de que empiece.', icon: 'bookmark-outline' }
+      );
       void qc.invalidateQueries({ queryKey: ['event_rsvps', 'mine'] });
       void qc.invalidateQueries({ queryKey: ['event_rsvps', 'savers'] });
     },

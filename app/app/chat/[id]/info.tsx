@@ -6,7 +6,6 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -39,7 +38,7 @@ import { useMediaUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
 import { fonts, softUI, spacing, useTheme } from '@/theme';
-import type { Attachment, Conversation, ConversationMember, MemberRole, NotifLevel, Profile } from '@/lib/types';
+import type { Attachment, Conversation, ConversationMember, MemberRole, Profile } from '@/lib/types';
 import { withPickerLoading } from '@/components/PickerLoading';
 
 interface MemberWithProfile extends ConversationMember {

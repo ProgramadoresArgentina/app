@@ -10,7 +10,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Button, ErrorBanner } from '@/components/ui';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing } from '@/theme';
 import { compressImage, getMediaUrl, getUploadUrl, uploadWithProgress, useMediaUrl } from '@/lib/media';
 import { errorMessage } from '@/features/community/hooks';
 import type { PostInput } from '@/features/posts/hooks';

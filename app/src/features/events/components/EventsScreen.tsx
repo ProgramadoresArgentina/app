@@ -3,26 +3,22 @@
  * (app/(tabs)/events.tsx) y como ruta pusheada para deep links
  * (app/events/index.tsx, p.ej. desde notificaciones paapp://events).
  *
- * Tres vistas (Día / Semana / Mes). Día y Semana: cards grandes con
- * portada, una abajo de la otra, con cuenta regresiva. Mes: estilo Google Calendar (chips de
- * meses, grilla con los eventos como etiquetas de color, hoy en círculo).
- * Swipe horizontal = mes anterior / siguiente (solo en Mes); botón "hoy"; FAB para crear.
- * La lupa abre la búsqueda: resultados como agenda (fecha a la izquierda,
- * card a la derecha; con portada si el evento tiene). Guardar, compartir y
- * eliminar viven en el detalle (/events/[id]).
+ * Arriba, un panel con el saludo, la semana (L–D, deslizable, con flechas y
+ * "+" para crear) y los eventos del día elegido como bloques de color con la
+ * hora. Al medio, la cantidad de próximos con "Buscar" y "Guardados". Abajo,
+ * una hoja con todos los próximos: fecha a la izquierda, card a la derecha
+ * (lugar y quiénes lo guardaron). Tocar el mes abre el calendario del mes.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
-  useWindowDimensions,
-  type ScrollViewInstance,
+  type ViewInstance,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,19 +30,25 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Skeleton } from '@/components/Effects';
 import { ErrorBanner } from '@/components/ui';
+import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { useMediaUrl } from '@/lib/media';
 import { useSession } from '@/stores/session';
-import { avatarGradient, fonts, palette, softUI, spacing, useTheme } from '@/theme';
-import { useEventsInRange, useMyRsvps, useSearchEvents } from '@/features/events/hooks';
+import { avatarGradient, fonts, palette, softUI, spacing } from '@/theme';
+import {
+  useAllEvents,
+  useEventSavers,
+  useEventsInRange,
+  useMyRsvps,
+  useSearchEvents,
+  type EventSaver,
+} from '@/features/events/hooks';
 import type { Event } from '@/lib/types';
+import { openEventFrom } from '@/lib/expandTransition';
 import { TAB_BAR_SPACE } from '@/components/FloatingTabBar';
 
 const DAY_MS = 86_400_000;
-/** Ancho de la columna de etiquetas (estilos de la cabecera del día). */
-const LABEL_W = 68;
-
-type CalMode = 'day' | 'week' | 'month';
 /** Duración que dibujamos para eventos sin ends_at. */
 const DISPLAY_DURATION_MS = 3_600_000;
 
@@ -68,28 +70,14 @@ function eventEnd(e: Event): Date {
   return e.ends_at ? new Date(e.ends_at) : new Date(new Date(e.starts_at).getTime() + DISPLAY_DURATION_MS);
 }
 
-/** "1 a. m.", "12 p. m." */
-function hourLabel(h: number): string {
-  // Espacios no separables: que "12 p. m." nunca se parta en dos líneas.
-  return `${h % 12 || 12}\u00a0${h < 12 ? 'a.\u00a0m.' : 'p.\u00a0m.'}`;
+/** "08:00" (24 h, como se usa acá). */
+function hhmm(d: Date): string {
+  return format(d, 'HH:mm');
 }
-/** "2:15" / "8" + período. */
-function clock(d: Date): { text: string; period: string } {
-  const h = d.getHours();
-  const m = d.getMinutes();
-  return {
-    text: `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}`,
-    period: h < 12 ? 'a. m.' : 'p. m.',
-  };
-}
-/** "8–9 p. m." · "11 a. m.–1 p. m." · "8 p. m." */
+/** "20:00–22:00" · "20:00" */
 function timeRange(e: Event): string {
-  const s = clock(new Date(e.starts_at));
-  if (!e.ends_at) return `${s.text} ${s.period}`;
-  const end = clock(new Date(e.ends_at));
-  return s.period === end.period
-    ? `${s.text}–${end.text} ${end.period}`
-    : `${s.text} ${s.period}–${end.text} ${end.period}`;
+  const s = hhmm(new Date(e.starts_at));
+  return e.ends_at ? `${s}–${hhmm(new Date(e.ends_at))}` : s;
 }
 /**
  * Cuenta regresiva hasta el inicio: "2d 4h 10m" / "4h 10m" / "10m".
@@ -122,22 +110,6 @@ function colorIndex(e: { id: string }): number {
 }
 export function eventColor(e: { id: string }): string {
   return EVENT_COLORS[colorIndex(e)]!;
-}
-/**
- * Colores para los eventos de un mismo día: cada uno arranca en su color de
- * siempre y, si ya lo usa otro, toma el siguiente libre. Distintos entre sí
- * hasta agotar la paleta (máx. EVENT_COLORS.length); recién ahí se repiten.
- */
-function distinctColors(list: { id: string }[]): string[] {
-  const used = new Set<number>();
-  return list.map((e) => {
-    let idx = colorIndex(e);
-    if (used.size < EVENT_COLORS.length) {
-      while (used.has(idx)) idx = (idx + 1) % EVENT_COLORS.length;
-    }
-    used.add(idx);
-    return EVENT_COLORS[idx]!;
-  });
 }
 /** Lunes de la semana de `d`. */
 function startOfWeek(d: Date): Date {
@@ -178,16 +150,6 @@ function CircleButton({
     >
       {icon ? <Ionicons name={icon} size={22} color={softUI.textPrimary} /> : children}
     </Pressable>
-  );
-}
-
-/** Ícono "hoy": calendario con el número del día adentro. */
-function TodayIcon() {
-  return (
-    <View style={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name="calendar-clear-outline" size={24} color={softUI.textPrimary} />
-      <Text style={styles.todayNumber}>{new Date().getDate()}</Text>
-    </View>
   );
 }
 
@@ -285,313 +247,6 @@ function MonthPicker({
           );
         })}
       </View>
-    </Animated.View>
-  );
-}
-
-/** Bloque de evento dentro de la grilla. */
-function ModeSwitch({ mode, onChange }: { mode: CalMode; onChange: (m: CalMode) => void }) {
-  const opts: { key: CalMode; label: string }[] = [
-    { key: 'day', label: 'Día' },
-    { key: 'week', label: 'Semana' },
-    { key: 'month', label: 'Mes' },
-  ];
-  return (
-    <View style={styles.modeRow}>
-      {opts.map((o) => {
-        const sel = o.key === mode;
-        return (
-          <Pressable
-            key={o.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: sel }}
-            onPress={() => onChange(o.key)}
-            style={[styles.modeBtn, sel && styles.modeBtnOn]}
-          >
-            <Text style={[styles.modeText, sel && styles.modeTextOn]}>{o.label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
-/** Vista semana: cabecera con los 7 días y grilla horaria de 7 columnas. */
-// ── Agenda (Día / Semana) ──────────────────────────────────────────
-// Cards grandes con portada a todo el ancho, una abajo de la otra, con la
-// cuenta regresiva hasta que empieza cada evento.
-
-/** Referencia para el alto de las cards (antes había un riel de 58 px). */
-const RAIL_W = 58;
-/** Portada por defecto de los eventos sin foto (la ilustración del login). */
-const DEFAULT_EVENT_COVER = require('../../../../assets/login-bg.jpg');
-const CARD_GAP = spacing(3);
-
-function AgendaCard({
-  event,
-  width,
-  height,
-  saved,
-  showDate,
-  onPress,
-}: {
-  event: Event;
-  width: number;
-  height: number;
-  saved: boolean;
-  showDate: boolean;
-  onPress: () => void;
-}) {
-  const cover = useMediaUrl(event.cover_key);
-  const [loaded, setLoaded] = useState(false);
-  const starts = new Date(event.starts_at);
-  const place = event.is_online ? 'Online' : placeLabel(event) || 'Presencial';
-  const countdown = useEventCountdown(event.starts_at, event.ends_at);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${event.title}, ${format(starts, "EEEE d 'de' MMMM", { locale: es })}, ${timeRange(event)}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.agendaCard, { width, height, opacity: pressed ? 0.9 : 1 }]}
-    >
-      {event.cover_key ? (
-        <>
-          {!loaded ? <View style={[StyleSheet.absoluteFill, { backgroundColor: softUI.bgCardHover }]} /> : null}
-          {cover.url ? (
-            <Image
-              source={{ uri: cover.url }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              transition={150}
-              onLoad={() => setLoaded(true)}
-            />
-          ) : null}
-        </>
-      ) : (
-        <Image source={DEFAULT_EVENT_COVER} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" />
-      )}
-      <LinearGradient
-        colors={[`${softUI.bgMain}00`, `${softUI.bgMain}E6`]}
-        style={[styles.agendaShade, { height: height * 0.55 }]}
-        pointerEvents="none"
-      />
-
-      <View style={styles.agendaTop}>
-        <View
-          style={[styles.agendaChip, { flexDirection: 'row', gap: 5 }, countdown.state === 'live' && { backgroundColor: palette.rojo }]}
-          accessibilityLabel={countdown.state === 'upcoming' ? `Empieza en ${countdown.label}` : countdown.label}
-        >
-          <Ionicons name={countdown.state === 'live' ? 'radio-outline' : 'time-outline'} size={13} color={softUI.textPrimary} />
-          <Text style={styles.agendaChipText}>{countdown.label}</Text>
-        </View>
-        <View style={{ flexDirection: 'row', gap: spacing(1.5) }}>
-          {saved ? (
-            <View style={[styles.agendaChip, { paddingHorizontal: 0, width: 30 }]}>
-              <Ionicons name="bookmark" size={14} color={softUI.textPrimary} />
-            </View>
-          ) : null}
-        </View>
-      </View>
-
-      <View style={styles.agendaBottom}>
-        <Text style={styles.agendaTitle} numberOfLines={2}>{event.title}</Text>
-        <View style={styles.agendaMetaRow}>
-          <Text style={styles.agendaMeta} numberOfLines={1}>{place}</Text>
-          <Text style={styles.agendaMetaRight} numberOfLines={1}>
-            {showDate ? `${format(starts, "d 'de' MMM", { locale: es }).replace('.', '')}, ` : ''}
-            {format(starts, 'HH:mm')} hs
-          </Text>
-        </View>
-      </View>
-    </Pressable>
-  );
-}
-
-function AgendaView({
-  mode,
-  day,
-  weekStart,
-  events,
-  savedIds,
-  loading,
-  onOpen,
-  onCreate,
-}: {
-  mode: 'day' | 'week';
-  day: Date;
-  weekStart: Date;
-  events: Event[];
-  savedIds: Set<string>;
-  loading: boolean;
-  onOpen: (e: Event) => void;
-  onCreate: () => void;
-}) {
-  const { width: screenW } = useWindowDimensions();
-  const cardW = screenW - spacing(4) * 2;
-  // 3/4 del alto original de la card.
-  const cardH = Math.round((screenW - RAIL_W - spacing(7)) * 1.12 * 0.75);
-
-  const items = useMemo(() => {
-    if (mode === 'day') return eventsOnDay(events, day);
-    const from = weekStart.getTime();
-    const to = from + 7 * DAY_MS;
-    return events
-      .filter((e) => new Date(e.starts_at).getTime() < to && eventEnd(e).getTime() > from)
-      .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
-  }, [mode, weekStart, day, events]);
-
-  const anchorKey = `${mode}-${mode === 'week' ? weekStart.getTime() : day.getTime()}`;
-
-  return (
-    <FlatList
-      key={anchorKey}
-      data={items}
-      keyExtractor={(e) => e.id}
-      style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: spacing(4), paddingTop: spacing(4), paddingBottom: TAB_BAR_SPACE + spacing(24) }}
-      showsVerticalScrollIndicator={false}
-      renderItem={({ item }) => (
-        <Animated.View entering={FadeIn.duration(160)} style={{ marginBottom: CARD_GAP }}>
-          <AgendaCard
-            event={item}
-            width={cardW}
-            height={cardH}
-            saved={savedIds.has(item.id)}
-            showDate={mode === 'week'}
-            onPress={() => onOpen(item)}
-          />
-        </Animated.View>
-      )}
-      ListEmptyComponent={
-        loading ? (
-          <View style={styles.agendaEmpty}>
-            <ActivityIndicator color={softUI.textSecondary} />
-          </View>
-        ) : (
-          <View style={styles.agendaEmpty}>
-            <Ionicons name="calendar-clear-outline" size={34} color={softUI.textSecondary} />
-            <Text style={styles.agendaEmptyTitle}>{mode === 'week' ? 'Sin eventos esta semana' : 'Sin eventos este día'}</Text>
-            <Text style={styles.agendaEmptyText}>Deslizá para ver {mode === 'week' ? 'otras semanas' : 'otros días'} o creá uno.</Text>
-            <Pressable accessibilityRole="button" onPress={onCreate} style={({ pressed }) => [styles.agendaEmptyBtn, { opacity: pressed ? 0.85 : 1 }]}>
-              <Text style={styles.agendaEmptyBtnText}>Crear evento</Text>
-            </Pressable>
-          </View>
-        )
-      }
-    />
-  );
-}
-
-function MonthChips({ month, onSelect }: { month: Date; onSelect: (m: Date) => void }) {
-  const ref = useRef<ScrollViewInstance>(null);
-  const base = new Date();
-  const months = useMemo(
-    () => Array.from({ length: 19 }, (_, i) => new Date(base.getFullYear(), base.getMonth() - 6 + i, 1)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-  const selIdx = months.findIndex((m) => m.getFullYear() === month.getFullYear() && m.getMonth() === month.getMonth());
-  useEffect(() => {
-    if (selIdx >= 0) ref.current?.scrollTo({ x: Math.max(0, selIdx * 74 - 100), animated: true });
-  }, [selIdx]);
-  return (
-    <ScrollView
-      ref={ref}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.monthChips}
-    >
-      {months.map((m, i) => {
-        const sel = i === selIdx;
-        const showYear = i === 0 || m.getMonth() === 0 || sel;
-        const label = format(m, showYear ? 'MMM yyyy' : 'MMM', { locale: es });
-        return (
-          <Pressable
-            key={m.getTime()}
-            accessibilityRole="button"
-            accessibilityState={{ selected: sel }}
-            onPress={() => onSelect(m)}
-            style={[styles.monthChip, sel && styles.monthChipOn]}
-          >
-            <Text style={[styles.monthChipText, sel && styles.monthChipTextOn]}>{label}</Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
-  );
-}
-
-/** Vista mes: grilla L–D con los eventos como etiquetas de color. */
-function MonthView({
-  month,
-  events,
-  now,
-  onPickDay,
-  onOpen,
-}: {
-  month: Date;
-  events: Event[];
-  now: Date;
-  onPickDay: (d: Date) => void;
-  onOpen: (e: Event) => void;
-}) {
-  const gridStart = startOfWeek(month);
-  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const weeks = Math.ceil((((month.getDay() + 6) % 7) + daysInMonth) / 7);
-  const MAX = 3;
-
-  return (
-    <Animated.View key={month.getTime()} entering={FadeIn.duration(150)} style={{ flex: 1, paddingBottom: TAB_BAR_SPACE + spacing(2) }}>
-      <View style={styles.monthWeekdays}>
-        {['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => (
-          <Text key={i} style={styles.monthWeekday}>{d}</Text>
-        ))}
-      </View>
-      {Array.from({ length: weeks }, (_, w) => (
-        <View key={w} style={styles.monthRow}>
-          {Array.from({ length: 7 }, (_, c) => {
-            const d = addDays(gridStart, w * 7 + c);
-            const inMonth = d.getMonth() === month.getMonth();
-            const isToday = sameDay(d, now);
-            const list = eventsOnDay(events, d);
-            const extra = list.length - MAX;
-            return (
-              <Pressable
-                key={c}
-                accessibilityRole="button"
-                accessibilityLabel={`${format(d, "EEEE d 'de' MMMM", { locale: es })}, ${list.length} eventos`}
-                onPress={() => onPickDay(d)}
-                style={styles.monthCell}
-              >
-                <View style={[styles.monthNum, isToday && { backgroundColor: palette.feedAzul }]}>
-                  <Text
-                    style={[
-                      styles.monthNumText,
-                      !inMonth && { color: softUI.textSecondary, opacity: 0.5 },
-                      isToday && { color: palette.blanco, fontFamily: fonts.bodyBold },
-                    ]}
-                  >
-                    {d.getDate()}
-                  </Text>
-                </View>
-                {list.slice(0, extra > 0 ? MAX - 1 : MAX).map((e, i, shown) => (
-                  <Pressable
-                    key={e.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={e.title}
-                    onPress={() => onOpen(e)}
-                    style={[styles.monthChipEvent, { backgroundColor: distinctColors(shown)[i], opacity: inMonth ? 1 : 0.5 }]}
-                  >
-                    <Text style={styles.monthChipEventText} numberOfLines={1}>{e.title}</Text>
-                  </Pressable>
-                ))}
-                {extra > 0 ? <Text style={styles.monthMore}>+{extra + 1}</Text> : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ))}
     </Animated.View>
   );
 }
@@ -726,297 +381,450 @@ function SearchView({
 
 // ── Pantalla ───────────────────────────────────────────────────────
 
-export function EventsScreen({ onBack }: { onBack?: () => void }) {
-  const t = useTheme();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const profile = useSession((s) => s.profile);
-  const province = profile?.province;
-  const isFiltered = !!(province && province !== 'Argentina');
+const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'] as const;
 
-  const [day, setDay] = useState(() => startOfDay(new Date()));
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [mode, setMode] = useState<CalMode>('week');
+/** Color sólido de la card según si lo guardaste (texto oscuro encima). */
+const SAVED_BG = palette.avatarVioleta;
+const UNSAVED_BG = palette.avatarCeleste;
+const INK = softUI.bgMain;
+const INK_SOFT = `${softUI.bgMain}B3`;
 
-  // Una query por mes: las 6 semanas de la grilla del mes del día elegido
-  // (cubre también la semana del día aunque cruce de mes).
-  const monthStart = new Date(day.getFullYear(), day.getMonth(), 1);
-  const gridStart = startOfWeek(monthStart);
-  const gridEnd = addDays(gridStart, 42);
-  const events = useEventsInRange(gridStart, gridEnd, province);
-  const weekStart = startOfWeek(day);
-  const rsvps = useMyRsvps();
-  const savedIds = useMemo(() => new Set((rsvps.data ?? []).map((r) => r.event_id)), [rsvps.data]);
-
-  // Reloj para la línea de "ahora" y el estado en vivo.
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(id);
-  }, []);
-  // Swipe horizontal = mes anterior / siguiente. Día y Semana no se deslizan:
-  // muestran ese día o esa semana y nada más.
-  const swipe = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .enabled(mode === 'month')
-        .maxPointers(1)
-        .activeOffsetX([-25, 25])
-        .failOffsetY([-15, 15])
-        .onEnd((e) => {
-          if (Math.abs(e.translationX) < 60) return;
-          const dir = e.translationX < 0 ? 1 : -1;
-          setDay((d) =>
-            mode === 'month'
-              ? new Date(d.getFullYear(), d.getMonth() + dir, 1)
-              : addDays(d, mode === 'week' ? 7 * dir : dir)
-          );
-        }),
-    [mode]
-  );
-
-  const openEvent = (e: Event) => router.push({ pathname: '/events/[id]', params: { id: e.id } });
-  const sameYear = day.getFullYear() === now.getFullYear();
-  const monthTitle = capitalize(format(day, sameYear ? 'LLLL' : 'LLLL yyyy', { locale: es }));
-
-  if (searching) {
-    return <SearchView province={province} onClose={() => setSearching(false)} onOpen={openEvent} />;
-  }
-
+/** Etiqueta "Guardado" (solo en los que guardaste). */
+function SavedTag({ saved }: { saved: boolean }) {
+  if (!saved) return null;
   return (
-    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
-      {/* Barra superior */}
-      <View style={[styles.topBar, { paddingTop: insets.top + spacing(2) }]}>
-        {onBack ? <CircleButton icon="chevron-back" label="Volver" onPress={onBack} /> : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${monthTitle}, ${pickerOpen ? 'cerrar' : 'abrir'} calendario del mes`}
-          onPress={() => (mode === 'month' ? undefined : setPickerOpen((v) => !v))}
-          style={styles.monthBtn}
-        >
-          <Text style={styles.monthTitle} numberOfLines={1}>{monthTitle}</Text>
-          {mode !== 'month' ? (
-            <Ionicons name={pickerOpen ? 'caret-up' : 'caret-down'} size={14} color={softUI.textPrimary} />
-          ) : null}
-        </Pressable>
-        <View style={styles.pillGroup}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Buscar eventos" onPress={() => setSearching(true)} hitSlop={4} style={styles.pillBtn}>
-            <Ionicons name="search" size={21} color={softUI.textPrimary} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ir a hoy"
-            onPress={() => {
-              setDay(startOfDay(new Date()));
-              setPickerOpen(false);
-            }}
-            hitSlop={4}
-            style={styles.pillBtn}
-          >
-            <TodayIcon />
-          </Pressable>
-        </View>
-      </View>
+    <View style={styles.savedTag} accessibilityLabel="Guardado">
+      <Ionicons name="bookmark" size={13} color={INK} />
+      <Text style={styles.savedTagText}>Guardado</Text>
+    </View>
+  );
+}
 
-      <View style={styles.modeWrap}>
-        <ModeSwitch
-          mode={mode}
-          onChange={(m) => {
-            setMode(m);
-            setPickerOpen(false);
-          }}
-        />
-      </View>
-      {mode === 'month' ? (
-        <View style={styles.modeWrap}>
-          <MonthChips month={monthStart} onSelect={(m) => setDay(m)} />
-        </View>
-      ) : null}
+/** "Remoto" / lugar, con su ícono. */
+function PlaceMeta({ event, color, size = 13 }: { event: Event; color: string; size?: number }) {
+  const place = placeLabel(event);
+  if (!place) return null;
+  return (
+    <View style={styles.metaItem}>
+      <Ionicons name={event.is_online ? 'videocam-outline' : 'location-outline'} size={size + 1} color={color} />
+      <Text style={[styles.metaText, { color, fontSize: size }]} numberOfLines={1}>
+        {place}
+      </Text>
+    </View>
+  );
+}
 
-      {pickerOpen && mode !== 'month' ? (
-        <MonthPicker
-          selected={day}
-          province={province}
-          onSelect={(d) => {
-            setDay(startOfDay(d));
-            setPickerOpen(false);
-          }}
-        />
-      ) : null}
-
-      {events.isError ? (
-        <ErrorBanner
-          message={`No pudimos cargar los eventos: ${events.error?.message ?? ''}`}
-          onRetry={() => void events.refetch()}
-        />
-      ) : null}
-
-      <GestureDetector gesture={swipe}>
-        {mode === 'month' ? (
-          <View style={{ flex: 1 }}>
-            <MonthView
-              month={monthStart}
-              events={events.data ?? []}
-              now={now}
-              onOpen={openEvent}
-              onPickDay={(d) => {
-                setDay(startOfDay(d));
-                setMode('day');
-              }}
-            />
-          </View>
-        ) : (
-          <View style={{ flex: 1 }}>
-            <AgendaView
-              mode={mode}
-              day={day}
-              weekStart={weekStart}
-              events={events.data ?? []}
-              savedIds={savedIds}
-              loading={events.isLoading}
-              onOpen={openEvent}
-              onCreate={() => router.push('/events/new')}
-            />
-          </View>
-        )}
-      </GestureDetector>
-
-      {/* Crear evento */}
+/** Evento del día elegido (panel de arriba): bloque de color con hora a la izquierda. */
+function DayEventCard({ event, saved, onPress }: { event: Event; saved: boolean; onPress: () => void }) {
+  const ref = useRef<ViewInstance>(null);
+  const ink = INK;
+  const soft = INK_SOFT;
+  const color = saved ? SAVED_BG : UNSAVED_BG;
+  return (
+    <View style={styles.dayRow}>
+      <Text style={styles.dayTime}>{hhmm(new Date(event.starts_at))}</Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Crear evento"
-        onPress={() => router.push('/events/new')}
-        style={({ pressed }) => [styles.fab, { opacity: pressed ? 0.85 : 1 }]}
+        ref={ref}
+        accessibilityLabel={`${event.title}, ${timeRange(event)}`}
+        onPress={() => openEventFrom(ref.current, color, onPress)}
+        style={({ pressed }) => [styles.dayCard, { backgroundColor: color, transform: [{ scale: pressed ? 0.98 : 1 }] }]}
       >
-        <LinearGradient colors={avatarGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: 18 }]} />
-        <Ionicons name="add" size={34} color={softUI.bgMain} />
+        <View style={styles.titleRow}>
+          <Text style={[styles.dayCardTitle, { color: ink }]} numberOfLines={1}>
+            {event.title}
+          </Text>
+          <SavedTag saved={saved} />
+          <Ionicons name="chevron-forward" size={18} color={ink} />
+        </View>
+        <View style={styles.metaRow}>
+          <PlaceMeta event={event} color={soft} />
+          <Text style={[styles.metaText, { color: soft }]}>•</Text>
+          <View style={styles.metaItem}>
+            <Ionicons name="time-outline" size={14} color={soft} />
+            <Text style={[styles.metaText, { color: soft }]}>{timeRange(event)}</Text>
+          </View>
+        </View>
       </Pressable>
     </View>
   );
 }
 
+/** Fila de la lista de próximos: fecha a la izquierda, card a la derecha. */
+function UpcomingRow({
+  event,
+  saved,
+  savers,
+  now,
+  onPress,
+}: {
+  event: Event;
+  saved: boolean;
+  savers: EventSaver[];
+  now: Date;
+  onPress: () => void;
+}) {
+  const ref = useRef<ViewInstance>(null);
+  const d = new Date(event.starts_at);
+  const live = d <= now && eventEnd(event) > now;
+  const first = savers[0];
+  return (
+    <View style={styles.upRow}>
+      <View style={styles.upDate}>
+        {sameDay(d, now) ? (
+          // Eventos de hoy: "HOY" en vez de "13 dic".
+          <Text style={styles.upToday}>HOY</Text>
+        ) : (
+          <>
+            <Text style={styles.upDay}>{d.getDate()}</Text>
+            <Text style={styles.upMonth}>{capitalize(format(d, 'MMM', { locale: es })).replace('.', '')}</Text>
+          </>
+        )}
+        <Text style={[styles.upHour, live && { color: palette.verde, fontFamily: fonts.bodyBold }]}>
+          {live ? 'Ahora' : hhmm(d)}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${event.title}, ${format(d, "EEEE d 'de' MMMM", { locale: es })}, ${timeRange(event)}`}
+        ref={ref}
+        onPress={() => openEventFrom(ref.current, saved ? SAVED_BG : UNSAVED_BG, onPress)}
+        style={({ pressed }) => [
+          styles.upCard,
+          { backgroundColor: saved ? SAVED_BG : UNSAVED_BG, transform: [{ scale: pressed ? 0.98 : 1 }] },
+        ]}
+      >
+        <View style={styles.titleRow}>
+          <Text style={styles.upTitle} numberOfLines={1}>
+            {event.title}
+          </Text>
+          <SavedTag saved={saved} />
+          <Ionicons name="chevron-forward" size={17} color={INK} />
+        </View>
+        <View style={[styles.metaRow, { marginTop: spacing(3) }]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <PlaceMeta event={event} color={INK_SOFT} />
+          </View>
+          {first ? (
+            <View style={styles.saver}>
+              <KeyAvatar name={first.display_name} avatarKey={first.avatar_key} size={22} />
+              <Text style={[styles.metaText, { color: INK_SOFT }]} numberOfLines={1}>
+                {first.display_name.split(' ')[0]}
+                {savers.length > 1 ? ` y ${savers.length - 1} más` : ''}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+function UpcomingSkeleton() {
+  return (
+    <View style={{ gap: spacing(3), paddingTop: spacing(1) }}>
+      {[0, 1, 2, 3].map((i) => (
+        <View key={i} style={styles.upRow}>
+          <View style={[styles.upDate, { gap: 6 }]}>
+            <Skeleton style={{ width: 18, height: 12, borderRadius: 6 }} />
+            <Skeleton style={{ width: 28, height: 14, borderRadius: 7 }} />
+            <Skeleton style={{ width: 34, height: 11, borderRadius: 6 }} />
+          </View>
+          <Skeleton style={{ flex: 1, height: 84, borderRadius: 18 }} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export function EventsScreen({ onBack }: { onBack?: () => void }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const profile = useSession((s) => s.profile);
+  const province = profile?.province;
+
+  const [day, setDay] = useState(() => startOfDay(new Date()));
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [dayExpanded, setDayExpanded] = useState(false);
+
+  // Reloj para "Ahora" / en vivo.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const weekStart = startOfWeek(day);
+  const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const week = useEventsInRange(weekStart, addDays(weekStart, 7), province);
+  const dayEvents = useMemo(() => eventsOnDay(week.data ?? [], day), [week.data, day]);
+  const busyDays = useMemo(() => {
+    const set = new Set<number>();
+    for (const d of weekDays) if (eventsOnDay(week.data ?? [], d).length) set.add(d.getTime());
+    return set;
+  }, [week.data, weekDays]);
+
+  // Próximos (no terminados), paginados.
+  const upcoming = useAllEvents(province);
+  const rsvps = useMyRsvps();
+  // Igual que el detalle: guardado = con aviso activado.
+  const savedIds = useMemo(() => new Set((rsvps.data ?? []).filter((r) => r.notify).map((r) => r.event_id)), [rsvps.data]);
+  const allUpcoming = useMemo(() => (upcoming.data?.pages ?? []).flatMap((p) => p.items), [upcoming.data]);
+  const list = savedOnly ? allUpcoming.filter((e) => savedIds.has(e.id)) : allUpcoming;
+  const savers = useEventSavers(list.slice(0, 40).map((e) => e.id));
+
+  const openEvent = (e: Event) => router.push({ pathname: '/events/[id]', params: { id: e.id } });
+  const goWeek = (dir: number) => {
+    setDay((d) => addDays(d, 7 * dir));
+    setDayExpanded(false);
+  };
+  const isThisWeek = sameDay(weekStart, startOfWeek(now));
+
+  // Deslizar la semana = semana anterior / siguiente.
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .maxPointers(1)
+        .activeOffsetX([-25, 25])
+        .failOffsetY([-15, 15])
+        .onEnd((e) => {
+          if (Math.abs(e.translationX) < 50) return;
+          goWeek(e.translationX < 0 ? 1 : -1);
+        }),
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  if (searching) {
+    return <SearchView province={province} onClose={() => setSearching(false)} onOpen={openEvent} />;
+  }
+
+  const firstName = (profile?.display_name ?? '').split(' ')[0] || 'hola';
+  const shownDay = dayExpanded ? dayEvents : dayEvents.slice(0, 2);
+  const count = list.length;
+  const countLabel = `${count}${!savedOnly && upcoming.hasNextPage ? '+' : ''} ${savedOnly ? (count === 1 ? 'guardado' : 'guardados') : count === 1 ? 'próximo' : 'próximos'}`;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
+      {/* Panel superior: saludo, semana y eventos del día */}
+      <View style={[styles.top, { paddingTop: insets.top + spacing(2) }]}>
+        <View style={styles.greetRow}>
+          {onBack ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={onBack} hitSlop={8} style={styles.navBtn}>
+              <Ionicons name="chevron-back" size={22} color={softUI.textPrimary} />
+            </Pressable>
+          ) : null}
+          <KeyAvatar name={profile?.display_name ?? '?'} avatarKey={profile?.avatar_key} size={36} />
+          <Text style={styles.greet} numberOfLines={1}>
+            <Text style={{ color: softUI.textSecondary }}>Hola </Text>
+            {firstName}
+          </Text>
+          {!isThisWeek ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ir a hoy"
+              onPress={() => {
+                setDay(startOfDay(new Date()));
+                setDayExpanded(false);
+              }}
+              hitSlop={6}
+              style={styles.todayBtn}
+            >
+              <Text style={styles.todayText}>Hoy</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Crear evento"
+            onPress={() => router.push('/events/new')}
+            hitSlop={4}
+            style={{ marginLeft: spacing(1) }}
+          >
+            <LinearGradient colors={avatarGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.plusRing}>
+              <View style={styles.plusInner}>
+                <Ionicons name="add" size={22} color={softUI.textPrimary} />
+              </View>
+            </LinearGradient>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Semana anterior" onPress={() => goWeek(-1)} hitSlop={8} style={styles.navBtn}>
+            <Ionicons name="chevron-back" size={20} color={softUI.textPrimary} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Semana siguiente" onPress={() => goWeek(1)} hitSlop={8} style={styles.navBtn}>
+            <Ionicons name="chevron-forward" size={20} color={softUI.textPrimary} />
+          </Pressable>
+        </View>
+
+        <GestureDetector gesture={swipe}>
+          <View style={styles.weekRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${format(day, 'MMMM yyyy', { locale: es })}, ${pickerOpen ? 'cerrar' : 'abrir'} calendario`}
+              onPress={() => setPickerOpen((v) => !v)}
+              style={styles.monthCol}
+            >
+              <Text style={styles.yearText}>{day.getFullYear()}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                <Text style={styles.monthText}>{capitalize(format(day, 'MMM', { locale: es })).replace('.', '')}</Text>
+                <Ionicons name={pickerOpen ? 'caret-up' : 'caret-down'} size={10} color={softUI.textSecondary} />
+              </View>
+            </Pressable>
+            <View style={styles.weekDivider} />
+            {weekDays.map((d, i) => {
+              const sel = sameDay(d, day);
+              const today = sameDay(d, now);
+              return (
+                <Pressable
+                  key={d.getTime()}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: sel }}
+                  accessibilityLabel={format(d, "EEEE d 'de' MMMM", { locale: es })}
+                  onPress={() => {
+                    setDay(d);
+                    setDayExpanded(false);
+                  }}
+                  style={styles.dayCol}
+                >
+                  <Text style={[styles.weekLetter, (sel || today) && { color: softUI.textPrimary, fontFamily: fonts.bodyBold }]}>
+                    {WEEKDAYS[i]}
+                  </Text>
+                  <View style={[styles.dayNum, sel && styles.dayNumOn]}>
+                    <Text style={[styles.dayNumText, today && { color: softUI.textPrimary, fontFamily: fonts.bodyBold }, sel && styles.dayNumTextOn]}>
+                      {d.getDate()}
+                    </Text>
+                  </View>
+                  <View style={[styles.busyDot, { backgroundColor: busyDays.has(d.getTime()) && !sel ? palette.eventoBloque : 'transparent' }]} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </GestureDetector>
+
+        {pickerOpen ? (
+          <MonthPicker
+            selected={day}
+            province={province}
+            onSelect={(d) => {
+              setDay(startOfDay(d));
+              setPickerOpen(false);
+              setDayExpanded(false);
+            }}
+          />
+        ) : (
+          <View style={styles.daySection}>
+            {week.isLoading ? (
+              <View style={styles.dayRow}>
+                <Skeleton style={{ width: 40, height: 12, borderRadius: 6, marginTop: 4 }} />
+                <Skeleton style={[styles.dayCard, { height: 70 }]} />
+              </View>
+            ) : dayEvents.length ? (
+              <>
+                {shownDay.map((e) => (
+                  <DayEventCard key={e.id} event={e} saved={savedIds.has(e.id)} onPress={() => openEvent(e)} />
+                ))}
+                {dayEvents.length > 2 ? (
+                  <Pressable accessibilityRole="button" onPress={() => setDayExpanded((v) => !v)} hitSlop={6} style={styles.moreBtn}>
+                    <Text style={styles.moreText}>{dayExpanded ? 'Ver menos' : `+${dayEvents.length - 2} más este día`}</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            ) : (
+              <View style={styles.dayRow}>
+                <Text style={styles.dayTime}> </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Crear evento este día"
+                  onPress={() => router.push('/events/new')}
+                  style={styles.dayEmpty}
+                >
+                  <Text style={styles.dayEmptyText}>
+                    {sameDay(day, now) ? 'Hoy no hay eventos' : `Sin eventos el ${format(day, "EEEE d", { locale: es })}`}
+                  </Text>
+                  <View style={styles.dayEmptyBtn}>
+                    <Ionicons name="add" size={16} color={softUI.bgMain} />
+                    <Text style={styles.dayEmptyLink}>Crear</Text>
+                  </View>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* Barra: cantidad + buscar + guardados */}
+      <View style={styles.bar}>
+        <Text style={styles.barCount} numberOfLines={1}>
+          {upcoming.isLoading ? 'Cargando…' : countLabel.toUpperCase()}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Buscar eventos" onPress={() => setSearching(true)} style={styles.barPill}>
+          <Ionicons name="search" size={17} color={softUI.textPrimary} />
+          <Text style={styles.barPillText}>Buscar</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: savedOnly }}
+          accessibilityLabel="Solo guardados"
+          onPress={() => setSavedOnly((v) => !v)}
+          style={[styles.barPill, savedOnly && { backgroundColor: softUI.accent }]}
+        >
+          <Ionicons name={savedOnly ? 'bookmark' : 'bookmark-outline'} size={16} color={savedOnly ? softUI.bgMain : softUI.textPrimary} />
+          <Text style={[styles.barPillText, savedOnly && { color: softUI.bgMain }]}>Guardados</Text>
+        </Pressable>
+      </View>
+
+      {upcoming.isError ? (
+        <ErrorBanner message={`No pudimos cargar los eventos: ${upcoming.error?.message ?? ''}`} onRetry={() => void upcoming.refetch()} />
+      ) : null}
+
+      {/* Hoja con los próximos eventos */}
+      <View style={styles.sheet}>
+        <View style={styles.handle} />
+        <FlatList
+          data={list}
+          keyExtractor={(e) => e.id}
+          contentContainerStyle={{ paddingTop: spacing(2), paddingBottom: (onBack ? insets.bottom : TAB_BAR_SPACE) + spacing(6), gap: spacing(3) }}
+          showsVerticalScrollIndicator={false}
+          onEndReachedThreshold={0.4}
+          onEndReached={() => {
+            if (upcoming.hasNextPage && !upcoming.isFetchingNextPage) void upcoming.fetchNextPage();
+          }}
+          renderItem={({ item }) => (
+            <UpcomingRow
+              event={item}
+              saved={savedIds.has(item.id)}
+              savers={savers.data?.get(item.id) ?? []}
+              now={now}
+              onPress={() => openEvent(item)}
+            />
+          )}
+          ListEmptyComponent={
+            upcoming.isLoading ? (
+              <UpcomingSkeleton />
+            ) : (
+              <View style={styles.sheetEmpty}>
+                <Ionicons name={savedOnly ? 'bookmark-outline' : 'calendar-outline'} size={30} color={softUI.textSecondary} />
+                <Text style={styles.emptyText}>
+                  {savedOnly ? 'Todavía no guardaste eventos. Guardalos desde su detalle y te avisamos antes.' : 'No hay eventos próximos. ¡Organizá el primero!'}
+                </Text>
+                {!savedOnly ? (
+                  <Pressable accessibilityRole="button" onPress={() => router.push('/events/new')} style={styles.emptyCta}>
+                    <Text style={styles.emptyCtaText}>Crear evento</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )
+          }
+          ListFooterComponent={
+            upcoming.isFetchingNextPage ? <ActivityIndicator color={softUI.textSecondary} style={{ marginVertical: spacing(4) }} /> : undefined
+          }
+        />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  agendaCard: {
-    borderRadius: 28,
-    overflow: 'hidden',
-    backgroundColor: softUI.bgCard,
-  },
-  agendaArt: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingBottom: spacing(16),
-  },
-  agendaArtDay: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 92,
-    lineHeight: 100,
-    letterSpacing: -3,
-    color: softUI.textPrimary,
-  },
-  agendaArtMonth: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    letterSpacing: 2,
-    color: softUI.textPrimary,
-  },
-  agendaShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  agendaTop: {
-    position: 'absolute',
-    top: spacing(4),
-    left: spacing(4),
-    right: spacing(4),
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  agendaChip: {
-    height: 30,
-    paddingHorizontal: spacing(3),
-    borderRadius: 15,
-    backgroundColor: `${softUI.bgMain}B3`,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  agendaChipText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-    color: softUI.textPrimary,
-  },
-  agendaBottom: {
-    position: 'absolute',
-    left: spacing(4),
-    right: spacing(4),
-    bottom: spacing(4),
-    gap: spacing(1.5),
-  },
-  agendaTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 23,
-    lineHeight: 28,
-    letterSpacing: -0.3,
-    color: softUI.textPrimary,
-  },
-  agendaMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing(2),
-  },
-  agendaMeta: {
-    flex: 1,
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    color: `${softUI.textPrimary}CC`,
-  },
-  agendaMetaRight: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13.5,
-    color: softUI.textPrimary,
-  },
-  agendaEmpty: {
-    alignItems: 'center',
-    gap: spacing(2),
-    paddingVertical: spacing(16),
-  },
-  agendaEmptyTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 17,
-    color: softUI.textPrimary,
-  },
-  agendaEmptyText: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: softUI.textSecondary,
-    textAlign: 'center',
-    paddingHorizontal: spacing(4),
-  },
-  agendaEmptyBtn: {
-    marginTop: spacing(2),
-    height: 44,
-    paddingHorizontal: spacing(5),
-    borderRadius: 22,
-    backgroundColor: softUI.accent,
-    justifyContent: 'center',
-  },
-  agendaEmptyBtnText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14.5,
-    color: softUI.bgMain,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing(2),
-    paddingHorizontal: spacing(4),
-    paddingBottom: spacing(3),
-    backgroundColor: softUI.bgCard,
-  },
   circle: {
     width: 44,
     height: 44,
@@ -1024,200 +832,6 @@ const styles = StyleSheet.create({
     backgroundColor: softUI.bgCardHover,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  monthBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing(1.5),
-    paddingLeft: spacing(1),
-  },
-  modeWrap: {
-    backgroundColor: softUI.bgCard,
-    paddingBottom: spacing(2),
-  },
-  modeRow: {
-    flexDirection: 'row',
-    marginHorizontal: spacing(4),
-    padding: 3,
-    borderRadius: softUI.radiusPill,
-    backgroundColor: softUI.bgCardHover,
-  },
-  modeBtn: {
-    flex: 1,
-    height: 32,
-    borderRadius: softUI.radiusPill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeBtnOn: {
-    backgroundColor: softUI.accent,
-  },
-  modeText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13.5,
-    color: softUI.textSecondary,
-  },
-  modeTextOn: {
-    color: softUI.bgMain,
-  },
-  monthChips: {
-    gap: spacing(2),
-    paddingHorizontal: spacing(4),
-    paddingTop: spacing(1),
-  },
-  monthChip: {
-    height: 32,
-    paddingHorizontal: spacing(3.5),
-    borderRadius: softUI.radiusPill,
-    borderWidth: 1,
-    borderColor: softUI.borderSoft,
-    justifyContent: 'center',
-  },
-  monthChipOn: {
-    backgroundColor: palette.feedAzul,
-    borderColor: palette.feedAzul,
-  },
-  monthChipText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: softUI.textSecondary,
-  },
-  monthChipTextOn: {
-    color: palette.blanco,
-  },
-  monthWeekdays: {
-    flexDirection: 'row',
-    paddingVertical: spacing(2),
-  },
-  monthWeekday: {
-    flex: 1,
-    textAlign: 'center',
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: softUI.textSecondary,
-  },
-  monthRow: {
-    flex: 1,
-    flexDirection: 'row',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: softUI.borderSoft,
-  },
-  monthCell: {
-    flex: 1,
-    alignItems: 'stretch',
-    paddingTop: 3,
-    paddingHorizontal: 1.5,
-    gap: 2,
-    overflow: 'hidden',
-  },
-  monthNum: {
-    alignSelf: 'center',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 1,
-  },
-  monthNumText: {
-    fontFamily: fonts.body,
-    fontSize: 12.5,
-    color: softUI.textPrimary,
-  },
-  monthChipEvent: {
-    borderRadius: 4,
-    paddingHorizontal: 3,
-    paddingVertical: 1.5,
-  },
-  monthChipEventText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 10,
-    color: softUI.bgMain,
-  },
-  monthMore: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 10,
-    color: softUI.textSecondary,
-    paddingHorizontal: 3,
-  },
-  weekHeader: {
-    flexDirection: 'row',
-    backgroundColor: softUI.bgCard,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: softUI.borderSoft,
-    paddingBottom: spacing(2),
-  },
-  weekHeadCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  weekHeadDay: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11,
-    color: softUI.textSecondary,
-  },
-  weekHeadNum: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekHeadNumText: {
-    fontFamily: fonts.body,
-    fontSize: 15,
-    color: softUI.textPrimary,
-  },
-  weekCols: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    flexDirection: 'row',
-  },
-  weekCol: {
-    flex: 1,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: softUI.dividerSoft,
-  },
-  weekColToday: {
-    backgroundColor: `${palette.feedAzul}12`,
-  },
-  blockCompact: {
-    borderRadius: 4,
-    paddingHorizontal: 2,
-    paddingVertical: 2,
-  },
-  blockTitleCompact: {
-    fontSize: 10,
-    lineHeight: 12,
-  },
-  monthTitle: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 24,
-    color: softUI.textPrimary,
-    flexShrink: 1,
-  },
-  pillGroup: {
-    flexDirection: 'row',
-    backgroundColor: softUI.bgCardHover,
-    borderRadius: softUI.radiusPill,
-    paddingHorizontal: spacing(1),
-  },
-  pillBtn: {
-    width: 42,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  todayNumber: {
-    position: 'absolute',
-    top: 8,
-    fontFamily: fonts.bodyBold,
-    fontSize: 9,
-    color: softUI.textPrimary,
   },
   picker: {
     backgroundColor: softUI.bgCard,
@@ -1269,158 +883,6 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     marginTop: 1,
-  },
-  dayHeader: {
-    flexDirection: 'row',
-    backgroundColor: softUI.bgCard,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: softUI.borderSoft,
-    minHeight: 76,
-  },
-  dayLabel: {
-    width: LABEL_W,
-    alignItems: 'center',
-    paddingTop: spacing(3),
-    gap: spacing(1),
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: softUI.borderSoft,
-  },
-  weekday: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: softUI.textSecondary,
-  },
-  dayNumberWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayNumber: {
-    fontFamily: fonts.body,
-    fontSize: 22,
-    color: softUI.textPrimary,
-  },
-  allDay: {
-    flex: 1,
-    paddingTop: spacing(3),
-    paddingHorizontal: spacing(1),
-    paddingBottom: spacing(2),
-    gap: spacing(1),
-  },
-  allDayBlock: {
-    backgroundColor: palette.eventoBloque,
-    borderRadius: 6,
-    paddingHorizontal: spacing(2.5),
-    paddingVertical: 4,
-  },
-  scope: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 'auto',
-    alignSelf: 'flex-end',
-    paddingHorizontal: spacing(2),
-  },
-  scopeText: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: softUI.textSecondary,
-  },
-  hourRow: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 16,
-    marginTop: -8,
-  },
-  hourLabel: {
-    width: LABEL_W - 6,
-    textAlign: 'right',
-    paddingRight: spacing(2),
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: softUI.textSecondary,
-  },
-  hourLine: {
-    flex: 1,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: softUI.borderSoft,
-  },
-  gridDivider: {
-    position: 'absolute',
-    left: LABEL_W,
-    top: 0,
-    bottom: 0,
-    width: StyleSheet.hairlineWidth,
-    backgroundColor: softUI.borderSoft,
-  },
-  eventsLayer: {
-    position: 'absolute',
-    left: LABEL_W + 2,
-    right: spacing(2),
-    top: 0,
-    bottom: 0,
-  },
-  block: {
-    position: 'absolute',
-    backgroundColor: palette.eventoBloque,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: softUI.bgMain,
-    paddingHorizontal: spacing(2.5),
-    paddingVertical: 3,
-    overflow: 'hidden',
-  },
-  blockTitle: {
-    flexShrink: 1,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: softUI.bgMain,
-  },
-  blockMeta: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: softUI.bgMain,
-    opacity: 0.8,
-  },
-  liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: palette.rojo,
-  },
-  nowLine: {
-    position: 'absolute',
-    left: LABEL_W - 5,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: -5,
-  },
-  nowDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  fab: {
-    position: 'absolute',
-    right: spacing(5),
-    bottom: TAB_BAR_SPACE + spacing(6),
-    width: 62,
-    height: 62,
-    borderRadius: 18,
-    backgroundColor: palette.avatarVioleta,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: softUI.bgMain,
-    shadowOpacity: 0.5,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 6,
   },
   searchBar: {
     flexDirection: 'row',
@@ -1500,5 +962,341 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: softUI.textSecondary,
     textAlign: 'center',
+  },
+  // ── Panel superior ──
+  top: {
+    backgroundColor: softUI.bgCard,
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
+    paddingHorizontal: spacing(4),
+    paddingBottom: spacing(4),
+  },
+  greetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+  },
+  greet: {
+    flex: 1,
+    fontFamily: fonts.bodyBold,
+    fontSize: 21,
+    letterSpacing: -0.4,
+    color: softUI.textPrimary,
+    marginLeft: spacing(1),
+  },
+  todayBtn: {
+    height: 30,
+    paddingHorizontal: spacing(3),
+    borderRadius: 15,
+    backgroundColor: softUI.bgCardHover,
+    justifyContent: 'center',
+  },
+  todayText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: softUI.textPrimary,
+  },
+  plusRing: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plusInner: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: softUI.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navBtn: {
+    width: 30,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing(5),
+  },
+  monthCol: {
+    width: 56,
+  },
+  yearText: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: softUI.textSecondary,
+  },
+  monthText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 22,
+    letterSpacing: -0.4,
+    color: softUI.textPrimary,
+  },
+  weekDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 36,
+    backgroundColor: softUI.borderSoft,
+    marginRight: spacing(1),
+  },
+  dayCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  weekLetter: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+  },
+  dayNum: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayNumOn: {
+    backgroundColor: softUI.accent,
+  },
+  dayNumText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 16,
+    color: softUI.textSecondary,
+  },
+  dayNumTextOn: {
+    fontFamily: fonts.bodyBold,
+    color: softUI.bgMain,
+  },
+  busyDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  daySection: {
+    marginTop: spacing(3),
+    paddingTop: spacing(3),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: softUI.borderSoft,
+    gap: spacing(2.5),
+  },
+  dayRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing(2),
+  },
+  dayTime: {
+    width: 48,
+    fontFamily: fonts.bodyBold,
+    fontSize: 13.5,
+    color: softUI.textSecondary,
+    paddingTop: spacing(1),
+  },
+  dayCard: {
+    flex: 1,
+    borderRadius: 18,
+    paddingHorizontal: spacing(4),
+    paddingVertical: spacing(3.5),
+  },
+  dayCardTitle: {
+    flex: 1,
+    fontFamily: fonts.bodyBold,
+    fontSize: 16,
+  },
+  dayEmpty: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 18,
+    paddingHorizontal: spacing(4),
+    height: 52,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: softUI.borderSoft,
+    borderStyle: 'dashed',
+  },
+  dayEmptyText: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: softUI.textSecondary,
+  },
+  dayEmptyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 32,
+    paddingLeft: spacing(2.5),
+    paddingRight: spacing(3.5),
+    borderRadius: 16,
+    backgroundColor: softUI.accent,
+  },
+  dayEmptyLink: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 14,
+    color: softUI.bgMain,
+  },
+  moreBtn: {
+    marginLeft: 48 + spacing(2),
+  },
+  moreText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13.5,
+    color: softUI.textSecondary,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+    marginTop: spacing(1.5),
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+  },
+  metaText: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: softUI.textSecondary,
+    flexShrink: 1,
+  },
+  // ── Barra del medio ──
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+    paddingHorizontal: spacing(5),
+    paddingVertical: spacing(3),
+  },
+  barCount: {
+    flex: 1,
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    letterSpacing: 1.2,
+    color: softUI.textPrimary,
+  },
+  barPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(1.5),
+    height: 42,
+    paddingHorizontal: spacing(4),
+    borderRadius: 21,
+    backgroundColor: softUI.bgCardHover,
+  },
+  barPillText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 15,
+    color: softUI.textPrimary,
+  },
+  // ── Hoja de próximos ──
+  sheet: {
+    flex: 1,
+    backgroundColor: softUI.bgCard,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: spacing(4),
+    overflow: 'hidden',
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: softUI.borderSoft,
+    marginTop: spacing(2.5),
+    marginBottom: spacing(2),
+  },
+  upRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(2),
+  },
+  upDate: {
+    width: 46,
+    alignItems: 'center',
+  },
+  upDay: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: softUI.textSecondary,
+  },
+  upToday: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 14,
+    letterSpacing: 0.5,
+    color: softUI.textPrimary,
+    marginVertical: 2,
+  },
+  upMonth: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 15,
+    color: softUI.textSecondary,
+    marginVertical: 2,
+  },
+  upHour: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+  },
+  upCard: {
+    flex: 1,
+    borderRadius: 18,
+    paddingHorizontal: spacing(4),
+    paddingVertical: spacing(3.5),
+    backgroundColor: UNSAVED_BG,
+  },
+  upTitle: {
+    flex: 1,
+    fontFamily: fonts.bodyBold,
+    fontSize: 15.5,
+    color: INK,
+  },
+  savedTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 24,
+    paddingHorizontal: spacing(2),
+    borderRadius: 11,
+    backgroundColor: `${softUI.bgMain}1F`,
+  },
+  savedTagText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+    color: INK,
+  },
+  saver: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(1.5),
+    maxWidth: '50%',
+  },
+  sheetEmpty: {
+    alignItems: 'center',
+    gap: spacing(3),
+    paddingTop: spacing(10),
+    paddingHorizontal: spacing(6),
+  },
+  emptyCta: {
+    height: 44,
+    paddingHorizontal: spacing(6),
+    borderRadius: 22,
+    backgroundColor: softUI.accent,
+    justifyContent: 'center',
+  },
+  emptyCtaText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    color: softUI.bgMain,
   },
 });

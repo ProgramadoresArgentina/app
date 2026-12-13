@@ -3,30 +3,35 @@
  * Si ya existe un DM con ese usuario, redirige directamente a él.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Avatar, Body, ErrorBanner, Screen, Title } from '@/components/ui';
+import { Avatar, Body, ErrorBanner, Title } from '@/components/ui';
+import { PageHeader } from '@/components/PageHeader';
 import { useMediaUrl } from '@/lib/media';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
-import { fonts, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing } from '@/theme';
 import { ensureChatAtTop, sendTextMessage } from '@/lib/sendQueue';
 import { usePublicProfile } from '@/features/community/hooks';
 
 export default function PendingDmScreen() {
   const { userId } = useLocalSearchParams<{ userId: string }>();
   const router = useRouter();
-  const t = useTheme();
   const insets = useSafeAreaInsets();
   const myId = useSession((s) => s.session?.user.id);
   const profile = usePublicProfile(userId);
   const avatar = useMediaUrl(profile.data?.avatar_key);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
+  // Espacio abajo = alto del teclado (o el inset de abajo si está cerrado).
+  const { height: kbHeight } = useReanimatedKeyboardAnimation();
+  const spacerStyle = useAnimatedStyle(() => ({ height: Math.max(-kbHeight.value, insets.bottom) }));
 
   // Redirigir si ya existe un DM
   useEffect(() => {
@@ -119,91 +124,79 @@ export default function PendingDmScreen() {
   const displayName = profile.data?.display_name ?? '…';
 
   return (
-    <Screen>
-      <Stack.Screen
-        options={{
-          title: displayName,
-          headerLeft: () => (
-            <Pressable onPress={() => router.back()} hitSlop={12}>
-              <Ionicons name="arrow-back" size={24} color={t.colors.text} />
-            </Pressable>
-          ),
-        }}
-      />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
-        {profile.error ? (
-          <ErrorBanner message="No pudimos cargar el perfil." />
-        ) : null}
+    <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <PageHeader title={displayName} onBack={() => router.back()} />
 
-        {/* Header del usuario */}
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing(2) }}>
-          <Avatar name={displayName} uri={avatar.url} loading={avatar.isLoading} size={72} />
-          <Title style={{ fontSize: 22 }}>{displayName}</Title>
-          {profile.data?.province ? (
-            <Body muted style={{ fontSize: 13 }}>
-              📍 {profile.data.province}
-            </Body>
-          ) : null}
-          <Body muted style={{ textAlign: 'center', fontSize: 13, maxWidth: 260 }}>
-            Tu primer mensaje iniciará una conversación privada.
+      {profile.error ? <ErrorBanner message="No pudimos cargar el perfil." /> : null}
+
+      {/* Header del usuario (se achica con el teclado abierto: el espacio flexible absorbe) */}
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing(2), paddingHorizontal: spacing(6) }}>
+        <Avatar name={displayName} uri={avatar.url} loading={avatar.isLoading} size={72} />
+        <Title style={{ fontSize: 22 }}>{displayName}</Title>
+        {profile.data?.province ? (
+          <Body muted style={{ fontSize: 13 }}>
+            📍 {profile.data.province}
           </Body>
-        </View>
+        ) : null}
+        <Body muted style={{ textAlign: 'center', fontSize: 13, maxWidth: 260 }}>
+          Tu primer mensaje iniciará una conversación privada.
+        </Body>
+      </View>
 
-        {/* Composer mínimo */}
-        <View
+      {/* Composer: sube con el teclado (mismo patrón que el detalle de un post) */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'flex-end',
+          gap: spacing(2),
+          paddingHorizontal: spacing(3),
+          paddingVertical: spacing(2),
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: softUI.borderSoft,
+          backgroundColor: softUI.bgMain,
+        }}
+      >
+        <TextInput
+          ref={inputRef}
+          placeholder="Escribí tu mensaje…"
+          placeholderTextColor={softUI.textSecondary}
+          selectionColor={softUI.textPrimary}
+          value={text}
+          onChangeText={setText}
+          multiline
           style={{
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            gap: spacing(2),
-            paddingHorizontal: spacing(3),
-            paddingTop: spacing(2),
-            paddingBottom: Math.max(insets.bottom, 12),
-            borderTopWidth: 1,
-            borderTopColor: t.colors.border,
-            backgroundColor: t.colors.background,
+            flex: 1,
+            maxHeight: 120,
+            backgroundColor: softUI.bgCard,
+            borderRadius: 22,
+            paddingHorizontal: spacing(4),
+            paddingTop: spacing(2.5),
+            paddingBottom: spacing(2.5),
+            color: softUI.textPrimary,
+            fontFamily: fonts.body,
+            fontSize: 15,
           }}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Enviar mensaje"
+          onPress={() => void send()}
+          disabled={!canSend || sending}
+          style={({ pressed }) => ({
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            backgroundColor: canSend ? softUI.accent : softUI.bgCard,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? 0.75 : 1,
+          })}
         >
-          <TextInput
-            ref={inputRef}
-            placeholder="Escribí tu mensaje…"
-            placeholderTextColor={t.colors.textMuted}
-            value={text}
-            onChangeText={setText}
-            multiline
-            style={{
-              flex: 1,
-              maxHeight: 120,
-              backgroundColor: t.colors.surface,
-              borderRadius: 22,
-              paddingHorizontal: spacing(4),
-              paddingVertical: spacing(2.5),
-              color: t.colors.text,
-              fontFamily: fonts.body,
-              fontSize: 15,
-            }}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Enviar mensaje"
-            onPress={() => void send()}
-            disabled={!canSend || sending}
-            style={({ pressed }) => ({
-              width: 42,
-              height: 42,
-              borderRadius: 21,
-              backgroundColor: canSend ? t.colors.primary : 'rgba(128,128,128,0.2)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: pressed ? 0.75 : 1,
-            })}
-          >
-            <Ionicons name="paper-plane" size={18} color={canSend ? '#0D0F1C' : t.colors.textMuted} />
-          </Pressable>
-        </View>
-      </KeyboardAvoidingView>
-    </Screen>
+          <Ionicons name="paper-plane" size={18} color={canSend ? softUI.bgMain : softUI.textSecondary} />
+        </Pressable>
+      </View>
+      <Animated.View style={spacerStyle} />
+    </View>
   );
 }

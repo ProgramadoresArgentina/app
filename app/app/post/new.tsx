@@ -3,7 +3,7 @@
  */
 import React from 'react';
 import { Stack, useRouter } from 'expo-router';
-import { Body, Button, Centered, Screen, Title } from '@/components/ui';
+import { Body, Centered, Screen, Title } from '@/components/ui';
 import { PageHeader } from '@/components/PageHeader';
 import { useSession } from '@/stores/session';
 import { errorMessage } from '@/features/community/hooks';

@@ -9,7 +9,6 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 
 import { Body, Centered, ErrorBanner } from '@/components/ui';
-import { CoinLoader } from '@/components/CoinLoader';
 import { HeaderActionButton, PageHeader } from '@/components/PageHeader';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { DaySeparator } from '@/features/chat/components/DaySeparator';
@@ -18,6 +17,7 @@ import { fonts, softUI, spacing, tabAccentColors, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { useMediaUrl } from '@/lib/media';
 import { useAdminPosts, usePosts, type PostSummary } from '@/features/posts/hooks';
+import { ArticleSkeleton } from '@/components/Skeletons';
 
 type PostsFilter = 'published' | 'drafts';
 
@@ -148,10 +148,7 @@ export default function PostsScreen() {
         }
         ListEmptyComponent={
           isLoading ? (
-            <Centered>
-              <CoinLoader size={90} />
-              <Body muted>Cargando posts…</Body>
-            </Centered>
+            <ArticleSkeleton />
           ) : (
             <Centered>
               <Ionicons name="newspaper-outline" size={44} color={t.colors.textMuted} />

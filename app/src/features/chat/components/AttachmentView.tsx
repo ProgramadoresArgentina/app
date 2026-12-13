@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Linking from 'expo-linking';
+import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 
 import { Ionicons } from '@expo/vector-icons';
@@ -103,7 +103,8 @@ function ImageAttachment({ attachment, localUri }: { attachment: Attachment; loc
   );
 }
 
-function useDownloader(attachment: Attachment) {
+export function useDownloader(attachment: Attachment) {
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
 
   const download = async () => {
@@ -127,23 +128,23 @@ function useDownloader(attachment: Attachment) {
     }
   };
 
+  // Se abre dentro de la app (visor propio), no en el navegador.
   const open = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const url = await getMediaUrl(attachment.storage_key);
-      await Linking.openURL(url);
-    } catch (err) {
-      Alert.alert('No se pudo abrir', err instanceof Error ? err.message : 'Probá de nuevo.');
-    } finally {
-      setBusy(false);
-    }
+    router.push({
+      pathname: '/file-viewer',
+      params: {
+        key: attachment.storage_key,
+        name: attachment.original_name ?? attachment.storage_key.split('/').pop() ?? 'Archivo',
+        mime: attachment.mime,
+        bytes: String(attachment.bytes ?? 0),
+      },
+    });
   };
 
   return { busy, download, open };
 }
 
-function extOf(attachment: Attachment): string {
+export function extOf(attachment: Attachment): string {
   const fromName = attachment.original_name?.match(/\.([a-z0-9]{2,5})$/i)?.[1];
   return (fromName ?? attachment.mime.split('/')[1] ?? 'archivo').toUpperCase().slice(0, 4);
 }
@@ -174,19 +175,88 @@ function VideoAttachment({ attachment, isLocal }: { attachment: Attachment; isLo
   );
 }
 
-/** Primera página del PDF (iOS la renderiza nativo en el WebView). */
-function PdfThumb({ storageKey }: { storageKey: string }) {
-  const { url } = useMediaUrl(storageKey);
+/**
+ * HTML que dibuja la 1ª página de un PDF con pdf.js (Android: su WebView no
+ * muestra PDFs). El archivo se pasa en base64: no sale del teléfono; de
+ * internet solo se baja la librería.
+ */
+export function pdfJsHtml(b64: string, allPages = false): string {
+  const v = '3.11.174';
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;padding:0;background:${allPages ? softUI.bgMain : softUI.textPrimary};${allPages ? '' : 'overflow:hidden'}}canvas{width:100%;display:block;margin:0 0 ${allPages ? 8 : 0}px}</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${v}/pdf.min.js"></script></head>
+<body><div id="pages"></div><script>
+try{
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${v}/pdf.worker.min.js';
+var raw=atob('${b64}');var arr=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)arr[i]=raw.charCodeAt(i);
+function draw(d,n){return d.getPage(n).then(function(p){
+var v1=p.getViewport({scale:1});var vp=p.getViewport({scale:(window.innerWidth/v1.width)*2});
+var c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;document.getElementById('pages').appendChild(c);
+return p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;})}
+pdfjsLib.getDocument({data:arr}).promise.then(function(d){
+var last=${allPages ? 'Math.min(d.numPages,60)' : '1'};var chain=draw(d,1).then(function(){window.ReactNativeWebView.postMessage('ok')});
+for(var n=2;n<=last;n++){(function(k){chain=chain.then(function(){return draw(d,k)})})(n)}
+return chain;
+}).catch(function(){window.ReactNativeWebView.postMessage('err')});
+}catch(e){window.ReactNativeWebView.postMessage('err')}
+</script></body></html>`;
+}
+
+/**
+ * Primera página del PDF. Se baja una vez al caché del teléfono y se muestra
+ * desde ahí: en iOS el WebView lo dibuja nativo (desde el archivo local, así
+ * no depende del content-type con el que se subió); en Android, con pdf.js.
+ * Si falla, queda la card sin preview.
+ */
+export function PdfThumb({ storageKey, height = 150 }: { storageKey: string; height?: number }) {
+  const [source, setSource] = useState<{ uri: string } | { html: string; baseUrl: string } | null>(null);
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const safe = storageKey.replace(/[^a-z0-9]/gi, '_').slice(-90);
+        const dest = `${FileSystem.cacheDirectory}pdfthumb_${safe}.pdf`;
+        const info = await FileSystem.getInfoAsync(dest);
+        if (!info.exists) {
+          const url = await getMediaUrl(storageKey);
+          const res = await FileSystem.downloadAsync(url, dest);
+          if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        }
+        if (Platform.OS === 'ios') {
+          if (alive) setSource({ uri: dest });
+          return;
+        }
+        const b64 = await FileSystem.readAsStringAsync(dest, { encoding: FileSystem.EncodingType.Base64 });
+        if (alive) setSource({ html: pdfJsHtml(b64), baseUrl: 'https://localhost/' });
+      } catch {
+        if (alive) setFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [storageKey]);
+
+  if (failed) return null;
   return (
-    <View style={{ height: 150, overflow: 'hidden', backgroundColor: softUI.textPrimary }} pointerEvents="none">
-      {url ? (
+    <View style={{ height, overflow: 'hidden', backgroundColor: softUI.textPrimary }} pointerEvents="none">
+      {source ? (
         <WebView
-          source={{ uri: url }}
+          source={source}
           style={{ flex: 1, backgroundColor: 'transparent' }}
           scrollEnabled={false}
-          onLoadEnd={() => setReady(true)}
           originWhitelist={['*']}
+          allowFileAccess
+          allowingReadAccessToURL={FileSystem.cacheDirectory ?? undefined}
+          onLoadEnd={() => Platform.OS === 'ios' && setReady(true)}
+          onMessage={(e) => {
+            if (e.nativeEvent.data === 'ok') setReady(true);
+            else setFailed(true);
+          }}
+          onError={() => setFailed(true)}
         />
       ) : null}
       {!ready ? <Skeleton style={StyleSheet.absoluteFill} /> : null}
@@ -194,7 +264,7 @@ function PdfThumb({ storageKey }: { storageKey: string }) {
   );
 }
 
-/** Card de archivo (con preview de la 1ª página si es PDF en iOS). También se usa en la pestaña Docs de la info del chat. */
+/** Card de archivo (con preview de la 1ª página si es PDF). También se usa en la pestaña Docs de la info del chat. */
 export function FileAttachment({ attachment, isLocal, width: fixedWidth }: { attachment: Attachment; isLocal: boolean; width?: number }) {
   const { width: screenW } = useWindowDimensions();
   const { busy, download, open } = useDownloader(attachment);
@@ -205,12 +275,12 @@ export function FileAttachment({ attachment, isLocal, width: fixedWidth }: { att
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Abrir archivo ${attachment.original_name ?? ''}`}
-      onPress={() => !isLocal && void (isPdf ? open() : download())}
+      onPress={() => !isLocal && void open()}
       onLongPress={() => !isLocal && void download()}
       disabled={busy || isLocal}
       style={{ width, borderRadius: 14, overflow: 'hidden', backgroundColor: softUI.bgCardHover }}
     >
-      {isPdf && !isLocal && Platform.OS === 'ios' ? <PdfThumb storageKey={attachment.storage_key} /> : null}
+      {isPdf && !isLocal ? <PdfThumb storageKey={attachment.storage_key} /> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(3), padding: spacing(3) }}>
         <View style={{ width: 40, height: 46, borderRadius: 8, backgroundColor: isPdf ? palette.rojo : softUI.bgCard, alignItems: 'center', justifyContent: 'center' }}>
           {busy ? (

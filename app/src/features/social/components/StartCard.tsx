@@ -100,7 +100,7 @@ export function StartCard() {
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <View style={styles.sparkChip}>
           <Ionicons name="sparkles" size={12} color={softUI.textPrimary} />
-          <Text style={styles.sparkChipText}>Nuevo post</Text>
+          <Text style={styles.sparkChipText}>Nueva publicación</Text>
         </View>
         <View style={{ flex: 1 }} />
         <View style={{ flexDirection: 'row', gap: spacing(2) }}>

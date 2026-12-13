@@ -4,7 +4,7 @@
  * (src/components) y del feature (src/features/chat/components).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewInstance } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View, type ViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { format, isToday } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -16,7 +16,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { ChatsSplash } from '@/components/ChatsSplash';
 import { HeaderActionButton } from '@/components/PageHeader';
 import { Avatar, Body, Centered, ErrorBanner, InfoBanner } from '@/components/ui';
-import { SegmentedControl } from '@/components/SegmentedControl';
 import { DropdownMenu } from '@/components/DropdownMenu';
 import { ChatRow } from '@/features/chat/components/ChatRow';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
@@ -33,13 +32,11 @@ import { StartCard } from '@/features/social/components/StartCard';
 import type { WallScope } from '@/features/social/hooks';
 import { useChatClock } from '@/lib/useChatClock';
 import { useMediaUrl } from '@/lib/media';
-import { initSendQueue, flushOutbox } from '@/lib/sendQueue';
-import { registerForPushNotifications, setupNotificationHandlers } from '@/lib/push';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
-import { fonts, palette, softUI, spacing, useTheme } from '@/theme';
-import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import { fonts, palette, softUI, spacing, useTheme, avatarGradient } from '@/theme';
+import Animated, { Easing, Extrapolation, FadeIn, interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import type { ChatListItem } from '@/lib/types';
 import { TAB_BAR_SPACE } from '@/components/FloatingTabBar';
 
@@ -80,7 +77,7 @@ export default function Chats() {
     setSearchOpen(false);
     setChatSearch('');
   };
-  const [filter, setFilter] = useState<ChatFilter>('all');
+  const [filter] = useState<ChatFilter>('all');
 
   const listRef = useRef<FlatList>(null);
 
@@ -94,19 +91,7 @@ export default function Chats() {
   const tick = useChatClock();
   const online = usePresence('global');
 
-  useEffect(() => {
-    initSendQueue();
-    void flushOutbox();
-    void registerForPushNotifications();
-    return setupNotificationHandlers(router);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
-  // Conteos para los filtros
-  const groupTotal = useMemo(
-    () => (data ?? []).filter(isGroupChat).length,
-    [data]
-  );
 
   // Lista filtrada
   const filteredData = useMemo(() => {
@@ -195,16 +180,53 @@ export default function Chats() {
   const followingIds = useFollowingIds();
   const wallPosts = useMemo(() => wall.data?.pages.flatMap((pg) => pg.items) ?? [], [wall.data]);
 
-  // "Posts" + filtros quedan fijos arriba al pasarlos; botón para volver arriba.
+  // "Publicaciones" + filtros quedan fijos arriba al pasarlos (con "Volver" arriba de todo).
   const postsHeaderRef = useRef<ViewInstance>(null);
   const [postsSticky, setPostsSticky] = useState(false);
-  const [showToTop, setShowToTop] = useState(false);
-  const onWallScroll = (y: number) => {
-    setShowToTop(y > 700);
+
+  // Efecto de las burbujas al scrollear (como Chats): se achican, bajan un
+  // poco más lento que la lista y se desvanecen a medida que se van arriba.
+  const scrollY = useSharedValue(0);
+  const storiesYSv = useSharedValue(0);
+  const storiesHSv = useSharedValue(0);
+  const lastScrollJs = useRef(0);
+  const onScrollJs = () => {
+    const now = Date.now();
+    if (now - lastScrollJs.current < 100) return;
+    lastScrollJs.current = now;
+    checkSeenVisibility();
     postsHeaderRef.current?.measureInWindow((_x, top, _w, h) => {
       if (h) setPostsSticky(top <= insets.top);
     });
   };
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+      runOnJS(onScrollJs)();
+    },
+    onEndDrag: () => {
+      runOnJS(checkSeenVisibility)(true);
+    },
+    onMomentumEnd: () => {
+      runOnJS(checkSeenVisibility)(true);
+    },
+  });
+  // Calculado en JS: dentro del worklet no se puede llamar spacing() (crashea en el hilo de UI).
+  const fxTopOffset = insets.top + spacing(4);
+  const storiesFxStyle = useAnimatedStyle(() => {
+    const h = storiesHSv.value;
+    if (!h) return {};
+    // Empieza cuando las burbujas llegan cerca del borde de arriba.
+    const start = storiesYSv.value - fxTopOffset;
+    const pr = Math.min(1, Math.max(0, (scrollY.value - start) / h));
+    return {
+      opacity: interpolate(pr, [0, 0.7], [1, 0], Extrapolation.CLAMP),
+      transform: [
+        { translateY: pr * h * 0.35 },
+        { scale: interpolate(pr, [0, 1], [1, 0.82], Extrapolation.CLAMP) },
+      ],
+    };
+  });
 
   // Header de la lista (scrollea con ella), estilo dashboard: título, accesos
   // rápidos, card para escribirle a la comunidad y cards bento. En búsqueda o
@@ -240,14 +262,24 @@ export default function Chats() {
         {'\n'}en la comunidad
       </Text>
 
-      <ChatStories
-        items={chatsByRecent}
-        online={online}
-        onNew={() => setNewChatVisible(true)}
-        onAll={() => router.push('/all-chats')}
-        onOpen={(id) => router.push(`/chat/${id}`)}
-        onLongPress={(item) => setActionItem(item)}
-      />
+      {/* Burbujas + "Ver todos los chats": al subir hacia arriba se achican y
+          se desvanecen (mismo efecto que Chats), sin cambiar el diseño. */}
+      <Animated.View
+        style={storiesFxStyle}
+        onLayout={(e) => {
+          storiesYSv.value = e.nativeEvent.layout.y;
+          storiesHSv.value = e.nativeEvent.layout.height;
+        }}
+      >
+        <ChatStories
+          items={chatsByRecent}
+          online={online}
+          onNew={() => setNewChatVisible(true)}
+          onAll={() => router.navigate('/(tabs)/inbox')}
+          onOpen={(id) => router.push(`/chat/${id}`)}
+          onLongPress={(item) => setActionItem(item)}
+        />
+      </Animated.View>
 
       <View style={{ paddingHorizontal: spacing(4), gap: spacing(3), marginTop: spacing(5) }}>
         <StartCard />
@@ -306,15 +338,10 @@ export default function Chats() {
         ) : null}
 
         {/* Lista de chats */}
-        <FlatList
+        <Animated.FlatList
           ref={listRef}
-          onScroll={(e) => {
-            checkSeenVisibility();
-            onWallScroll(e.nativeEvent.contentOffset.y);
-          }}
-          onMomentumScrollEnd={() => checkSeenVisibility(true)}
-          onScrollEndDrag={() => checkSeenVisibility(true)}
-          scrollEventThrottle={100}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           data={visibleChats}
@@ -388,26 +415,8 @@ export default function Chats() {
                 listRef.current?.scrollToOffset({ offset: 0, animated: true });
               }}
               followingIds={followingIds.data}
+              onToTop={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
             />
-          </Animated.View>
-        ) : null}
-
-        {/* Volver arriba */}
-        {showWall && showToTop ? (
-          <Animated.View
-            entering={FadeIn.duration(150)}
-            style={[styles.toTopWrap, { bottom: insets.bottom + TAB_BAR_SPACE + spacing(2) }]}
-            pointerEvents="box-none"
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Volver arriba"
-              onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
-              style={({ pressed }) => [styles.toTop, { opacity: pressed ? 0.85 : 1 }]}
-            >
-              <Ionicons name="arrow-up" size={16} color={softUI.bgMain} />
-              <Text style={styles.toTopText}>Volver arriba</Text>
-            </Pressable>
           </Animated.View>
         ) : null}
 
@@ -516,9 +525,17 @@ function ChatStories({
       ListHeaderComponent={
         <View style={{ flexDirection: 'row' }}>
           <Pressable accessibilityRole="button" accessibilityLabel="Nuevo chat" onPress={onNew} style={styles.story}>
-            <View style={[styles.storyNew, { width: STORY_AVATAR, height: STORY_AVATAR }]}>
-              <Ionicons name="add" size={30} color={softUI.bgMain} />
-            </View>
+            {/* Mismo "+" que Eventos: aro con el degradé de los avatares. */}
+            <LinearGradient
+              colors={avatarGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.storyNew, { width: STORY_AVATAR, height: STORY_AVATAR }]}
+            >
+              <View style={[styles.storyNewInner, { width: STORY_AVATAR - 6, height: STORY_AVATAR - 6 }]}>
+                <Ionicons name="add" size={32} color={softUI.textPrimary} />
+              </View>
+            </LinearGradient>
             <Text style={styles.storyLabel} numberOfLines={1}>Nuevo</Text>
           </Pressable>
         </View>
@@ -721,32 +738,6 @@ const styles = StyleSheet.create({
     backgroundColor: softUI.bgMain,
     zIndex: 10,
   },
-  toTopWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    zIndex: 10,
-  },
-  toTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 38,
-    paddingHorizontal: spacing(4),
-    borderRadius: softUI.radiusPill,
-    backgroundColor: softUI.accent,
-    shadowColor: softUI.bgMain,
-    shadowOpacity: 0.4,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  toTopText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13.5,
-    color: softUI.bgMain,
-  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -897,7 +888,12 @@ const styles = StyleSheet.create({
   },
   storyNew: {
     borderRadius: 999,
-    backgroundColor: softUI.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyNewInner: {
+    borderRadius: 999,
+    backgroundColor: softUI.bgMain,
     alignItems: 'center',
     justifyContent: 'center',
   },

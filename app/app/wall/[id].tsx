@@ -8,7 +8,7 @@
  *   (react-native-keyboard-controller, igual que el chat).
  */
 import { useCreateReport } from '@/features/community/hooks';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +21,7 @@ import {
   type ScrollViewInstance,
   type TextInputInstance,
 } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
@@ -40,56 +40,144 @@ import {
   useDeleteWallPost,
   useMyLikes,
   usePostComments,
+  useMyCommentLikes,
+  useToggleCommentLike,
+  type WallComment,
   useUpdateWallPost,
   useWallPost,
 } from '@/features/social/hooks';
 import { LinkifiedText, WallLinkPreview, extractLink } from '@/features/social/components/WallLinkPreview';
-import { LikeButton } from '@/features/social/components/LikeButton';
+import { ReactionBar } from '@/features/social/components/ReactionBar';
+import { useReactions } from '@/features/social/discover';
 import { MentionSuggestions, insertMention, useMentionQuery } from '@/features/social/components/Mentions';
 import { ImageViewer } from '@/components/ImageViewer';
 import { useMediaUrl } from '@/lib/media';
 import { useSession } from '@/stores/session';
-import { fonts, softUI, spacing } from '@/theme';
+import { fonts, palette, softUI, spacing } from '@/theme';
+import * as Haptics from 'expo-haptics';
+import { ListSkeleton, PostDetailSkeleton } from '@/components/Skeletons';
+import { ExpandFromOrigin, useCloseExpanded } from '@/components/ExpandFromOrigin';
 
 function ago(iso: string): string {
   return formatDistanceToNowStrict(new Date(iso), { locale: es, addSuffix: true });
 }
 
-function ActionChip({
-  icon,
-  label,
-  active,
-  onPress,
-  accessibilityLabel,
+/**
+ * Comentario estilo Instagram: avatar, nombre + tiempo, texto y "Responder"
+ * / "N Me gusta" abajo; corazón a la derecha. Doble tap = me gusta.
+ */
+function CommentRow({
+  comment: c,
+  liked,
+  likeCount,
+  onLongPress,
+  onDoubleTap,
+  onToggleLike,
+  onOpenAuthor,
+  onReply,
+  highlight = false,
 }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  active?: boolean;
-  onPress: () => void;
-  accessibilityLabel: string;
+  comment: WallComment;
+  /** Venís de la notificación de este comentario: se ilumina ~2 s. */
+  highlight?: boolean;
+  liked: boolean;
+  likeCount: number;
+  onLongPress?: () => void;
+  onDoubleTap: () => void;
+  onToggleLike: () => void;
+  onOpenAuthor: () => void;
+  onReply: () => void;
 }) {
+  const lastTap = useRef(0);
+  const glow = useSharedValue(0);
+  useEffect(() => {
+    if (!highlight) return;
+    glow.value = withSequence(withTiming(1, { duration: 250 }), withDelay(1750, withTiming(0, { duration: 600 })));
+  }, [highlight, glow]);
+  const glowStyle = useAnimatedStyle(() => ({ opacity: glow.value }));
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ selected: !!active }}
-      onPress={onPress}
-      style={({ pressed }) => [styles.chip, active && styles.chipOn, { opacity: pressed ? 0.8 : 1 }]}
+      onPress={() => {
+        const now = Date.now();
+        if (now - lastTap.current < 300) onDoubleTap();
+        lastTap.current = now;
+      }}
+      onLongPress={onLongPress}
+      accessibilityHint={onLongPress ? 'Doble toque para dar me gusta. Mantené presionado para eliminar' : 'Doble toque para dar me gusta'}
+      style={styles.comment}
     >
-      <Ionicons name={icon} size={17} color={active ? softUI.bgMain : softUI.textPrimary} />
-      <Text style={[styles.chipText, active && { color: softUI.bgMain }]}>{label}</Text>
+      <Animated.View pointerEvents="none" style={[styles.commentGlow, glowStyle]} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${c.author?.display_name ?? 'autor'}`} onPress={onOpenAuthor}>
+        <KeyAvatar name={c.author?.display_name ?? '?'} avatarKey={c.author?.avatar_key} size={34} />
+      </Pressable>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.commentHead} numberOfLines={1}>
+          <Text style={styles.metaStrong}>{c.author?.username ?? c.author?.display_name ?? 'alguien'}</Text>
+          {'  '}
+          <Text style={styles.commentTime}>{shortAgo(c.created_at)}</Text>
+        </Text>
+        <LinkifiedText text={c.body} style={styles.commentBody} />
+        <View style={styles.commentActions}>
+          {likeCount > 0 ? (
+            <Text style={styles.commentAction}>
+              {likeCount} {likeCount === 1 ? 'Me gusta' : 'Me gusta'}
+            </Text>
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel={`Responder a ${c.author?.display_name ?? 'este comentario'}`} onPress={onReply} hitSlop={6}>
+            <Text style={styles.commentAction}>Responder</Text>
+          </Pressable>
+        </View>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={liked ? 'Quitar me gusta del comentario' : 'Me gusta el comentario'}
+        accessibilityState={{ selected: liked }}
+        onPress={onToggleLike}
+        hitSlop={10}
+        style={styles.commentHeart}
+      >
+        <Ionicons name={liked ? 'heart' : 'heart-outline'} size={15} color={liked ? palette.rojo : softUI.textSecondary} />
+      </Pressable>
     </Pressable>
   );
 }
 
+/** "ahora", "5 min", "3 h", "2 d", "4 sem" — como Instagram. */
+function shortAgo(iso: string): string {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'ahora';
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  if (s < 604800) return `${Math.floor(s / 86400)} d`;
+  return `${Math.floor(s / 604800)} sem`;
+}
+
 export default function WallPostDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  return (
+    <ExpandFromOrigin bg={softUI.bgMain} fallbackHref="/(tabs)/chats">
+      <WallPostDetailContent />
+    </ExpandFromOrigin>
+  );
+}
+
+function WallPostDetailContent() {
+  const closeExpanded = useCloseExpanded();
+  const { id, comment: focusCommentId, actor: focusActor, at: focusAt } = useLocalSearchParams<{
+    id: string;
+    comment?: string;
+    actor?: string;
+    at?: string;
+  }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const me = useSession((s) => s.profile);
 
   const post = useWallPost(id);
   const comments = usePostComments(id);
+  const postReactions = useReactions(id ? [id] : []);
+  const myCommentLikes = useMyCommentLikes(id);
+  const likedComments = new Set(myCommentLikes.data ?? []);
+  const toggleCommentLike = useToggleCommentLike();
   const myLikes = useMyLikes();
   const addComment = useAddComment();
   const delComment = useDeleteComment();
@@ -108,6 +196,30 @@ export default function WallPostDetail() {
   const [imgLoaded, setImgLoaded] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
+  // Comentario al que llegaste desde una notificación: scroll + resaltado.
+  const listY = useRef(0);
+  const rowY = useRef<Record<string, number>>({});
+  const scrolledTo = useRef(false);
+  const focusId = (() => {
+    const list = comments.data ?? [];
+    if (focusCommentId && list.some((c) => c.id === focusCommentId)) return focusCommentId;
+    if (!focusActor) return null;
+    const at = focusAt ? new Date(focusAt).getTime() : Date.now();
+    let best: { id: string; d: number } | null = null;
+    for (const c of list) {
+      if (c.author_id !== focusActor) continue;
+      const d = Math.abs(new Date(c.created_at).getTime() - at);
+      if (!best || d < best.d) best = { id: c.id, d };
+    }
+    return best?.id ?? null;
+  })();
+  const scrollToFocus = () => {
+    if (!focusId || scrolledTo.current) return;
+    const y = rowY.current[focusId];
+    if (y === undefined) return;
+    scrolledTo.current = true;
+    setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(0, listY.current + y - 140), animated: true }), 350);
+  };
 
   // El composer sube con el teclado: espaciador animado debajo.
   const { height } = useReanimatedKeyboardAnimation();
@@ -138,7 +250,7 @@ export default function WallPostDetail() {
         onPress: () =>
           Alert.alert('Eliminar post', '¿Eliminar este post? No se puede deshacer.', [
             { text: 'Cancelar', style: 'cancel' },
-            { text: 'Eliminar', style: 'destructive', onPress: () => delPost.mutate(p.id, { onSuccess: () => router.back() }) },
+            { text: 'Eliminar', style: 'destructive', onPress: () => delPost.mutate(p.id, { onSuccess: closeExpanded }) },
           ]),
       });
     if (!isAuthor) buttons.push({ text: 'Reportar', onPress: reportPost });
@@ -209,7 +321,7 @@ export default function WallPostDetail() {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + spacing(2) }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={() => router.back()} style={styles.round}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={closeExpanded} style={styles.round}>
           <Ionicons name="arrow-back" size={21} color={softUI.textPrimary} />
         </Pressable>
         <Text style={styles.headerTitle}>Post</Text>
@@ -221,7 +333,7 @@ export default function WallPostDetail() {
       </View>
 
       {post.isLoading ? (
-        <ActivityIndicator color={softUI.textPrimary} style={{ marginTop: spacing(10) }} />
+        <PostDetailSkeleton />
       ) : !p ? (
         <Text style={styles.emptyText}>Este post ya no está disponible.</Text>
       ) : (
@@ -338,17 +450,27 @@ export default function WallPostDetail() {
               </View>
             ) : null}
 
-            {/* Acciones */}
+            {/* Reacciones (❤️ incluido) + compartir (solo ícono) */}
             <View style={styles.actions}>
-              <LikeButton postId={p.id} liked={liked} count={p.likes_count} />
-              <ActionChip
-                icon="chatbubble-outline"
-                label={p.comments_count > 0 ? String(p.comments_count) : 'Comentar'}
-                accessibilityLabel="Comentar"
-                onPress={() => inputRef.current?.focus()}
-              />
-              <View style={{ flex: 1 }} />
-              <ActionChip icon="share-outline" label="Compartir" accessibilityLabel="Compartir post" onPress={() => void sharePost(p)} />
+              <View style={{ flex: 1 }}>
+                <ReactionBar
+                  postId={p.id}
+                  reactions={postReactions.data?.[p.id]}
+                  liked={liked}
+                  likesCount={p.likes_count}
+                  trailing={
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Compartir publicación"
+                      onPress={() => void sharePost(p)}
+                      hitSlop={6}
+                      style={({ pressed }) => [styles.chip, styles.iconChip, { opacity: pressed ? 0.8 : 1 }]}
+                    >
+                      <Ionicons name="share-outline" size={18} color={softUI.textPrimary} />
+                    </Pressable>
+                  }
+                />
+              </View>
             </View>
 
             {/* Comentarios */}
@@ -356,30 +478,49 @@ export default function WallPostDetail() {
               <Text style={styles.commentsTitle}>Comentarios</Text>
               {comments.data?.length ? <Text style={styles.meta}>{comments.data.length}</Text> : null}
             </View>
-            {comments.isLoading ? <ActivityIndicator color={softUI.textSecondary} /> : null}
+            {comments.isLoading ? <ListSkeleton rows={3} avatar={36} /> : null}
             {comments.data && comments.data.length === 0 ? (
               <Text style={styles.meta}>Todavía no hay comentarios. Sé el primero.</Text>
             ) : null}
-            <View style={{ gap: spacing(4) }}>
+            <View
+              style={{ gap: spacing(4) }}
+              onLayout={(ev) => {
+                listY.current = ev.nativeEvent.layout.y;
+                scrollToFocus();
+              }}
+            >
               {(comments.data ?? []).map((c) => {
                 const canDel = c.author_id === me?.id || isAuthor || !!me?.is_global_admin;
+                const liked = likedComments.has(c.id);
+                const likeCount = c.likes_count ?? 0;
+                const toggle = (like: boolean) => {
+                  if (like) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  toggleCommentLike.mutate({ commentId: c.id, postId: c.post_id, like });
+                };
                 return (
-                  <Pressable
+                  <View
                     key={c.id}
-                    onLongPress={canDel ? () => confirmDeleteComment(c) : undefined}
-                    accessibilityHint={canDel ? 'Mantené presionado para eliminar' : undefined}
-                    style={styles.comment}
+                    onLayout={(ev) => {
+                      rowY.current[c.id] = ev.nativeEvent.layout.y;
+                      if (c.id === focusId) scrollToFocus();
+                    }}
                   >
-                    <Pressable accessibilityRole="button" onPress={() => router.push(`/user/${c.author_id}`)}>
-                      <KeyAvatar name={c.author?.display_name ?? '?'} avatarKey={c.author?.avatar_key} size={32} />
-                    </Pressable>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.meta} numberOfLines={1}>
-                        <Text style={styles.metaStrong}>{c.author?.display_name ?? 'Alguien'}</Text> · {ago(c.created_at)}
-                      </Text>
-                      <LinkifiedText text={c.body} style={styles.commentBody} />
-                    </View>
-                  </Pressable>
+                  <CommentRow
+                    highlight={c.id === focusId}
+                    comment={c}
+                    liked={liked}
+                    likeCount={likeCount}
+                    onLongPress={canDel ? () => confirmDeleteComment(c) : undefined}
+                    onDoubleTap={() => (liked ? undefined : toggle(true))}
+                    onToggleLike={() => toggle(!liked)}
+                    onOpenAuthor={() => router.push(`/user/${c.author_id}`)}
+                    onReply={() => {
+                      const u = c.author?.username;
+                      if (u) setText((v) => (v.includes(`@${u}`) ? v : `@${u} ${v}`));
+                      inputRef.current?.focus();
+                    }}
+                  />
+                  </View>
                 );
               })}
             </View>
@@ -565,6 +706,20 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: softUI.dividerSoft,
   },
+  iconChip: {
+    width: 38,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
+  },
+  commentGlow: {
+    position: 'absolute',
+    top: -spacing(2),
+    bottom: -spacing(2),
+    left: -spacing(3),
+    right: -spacing(3),
+    borderRadius: 16,
+    backgroundColor: softUI.bgCardHover,
+  },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -596,7 +751,33 @@ const styles = StyleSheet.create({
   },
   comment: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: spacing(3),
+  },
+  commentHead: {
+    fontFamily: fonts.body,
+    fontSize: 13.5,
+    color: softUI.textPrimary,
+    marginBottom: 1,
+  },
+  commentTime: {
+    fontFamily: fonts.body,
+    color: softUI.textSecondary,
+  },
+  commentActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(4),
+    marginTop: spacing(1.5),
+  },
+  commentAction: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+  },
+  commentHeart: {
+    paddingTop: spacing(4),
+    paddingLeft: spacing(1),
   },
   commentBody: {
     fontFamily: fonts.body,

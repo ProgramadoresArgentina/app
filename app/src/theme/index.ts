@@ -42,6 +42,7 @@ export const palette = {
   avatarVioleta: '#A29DFF',
   avatarNaranja: '#F69B28',
   avatarAmarillo: '#F6D049',
+  chatsGlow: '#38BDF8', // resplandor celeste arriba de Chats (al 9%)
   lila: '#F1C7F6', // burbuja del último mensaje en la card destacada de Todos los chats (texto oscuro)
   nocheLogin: '#181818', // color en el que termina la ilustración del login (assets/login-bg.jpg)
 } as const;

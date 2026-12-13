@@ -4,14 +4,14 @@
  * notificar, eliminar).
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Linking, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { format, formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
 import RenderHTML from 'react-native-render-html';
 
-import { Body, Button, Centered, ErrorBanner, Title } from '@/components/ui';
+import { Body, Button, ErrorBanner, Title } from '@/components/ui';
 import { PageHeader } from '@/components/PageHeader';
 import { fonts, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
@@ -23,6 +23,7 @@ import {
   usePost,
   useSetPostPublished,
 } from '@/features/posts/hooks';
+import { ArticleSkeleton } from '@/components/Skeletons';
 
 export default function PostDetailScreen() {
   const t = useTheme();
@@ -60,10 +61,7 @@ export default function PostDetailScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <PageHeader onBack={() => router.back()} />
       {post.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando artículo…</Body>
-        </Centered>
+        <ArticleSkeleton />
       ) : post.isError || !data ? (
         <ErrorBanner
           message={`No pudimos cargar el artículo: ${post.error ? errorMessage(post.error) : ''}`}

@@ -11,6 +11,7 @@ import type { Router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { supabase } from '@/lib/supabase';
+import { queryClient, queryKeys } from '@/lib/queryClient';
 import { useSession } from '@/stores/session';
 
 export async function registerForPushNotifications(): Promise<void> {
@@ -96,7 +97,30 @@ export function setActiveConversationId(id: string | null): void {
   _activeConversationId = id;
 }
 
+/**
+ * Abriste la notificación desde el push: la del centro de notificaciones
+ * con el mismo destino (paapp://wall/X ↔ /wall/X) queda leída.
+ */
+function markReadByUrl(url: string): void {
+  const path = url.replace(/^paapp:\/\//i, '/');
+  const me = useSession.getState().session?.user.id;
+  if (!me || path === '/') return;
+  void supabase
+    .from('notifications')
+    .update({ read_at: new Date().toISOString() })
+    .eq('user_id', me)
+    .eq('url', path)
+    .is('read_at', null)
+    .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.notifications }));
+}
+
 let handlersInstalled = false;
+/** Listener de "tocaste la notificación": uno solo por proceso. */
+let responseSub: { remove: () => void } | null = null;
+/** Notificaciones ya abiertas (a nivel módulo: sobrevive a remounts). */
+const handledResponseIds = new Set<string>();
+/** getLastNotificationResponseAsync() se consulta una sola vez por proceso. */
+let coldStartChecked = false;
 
 /**
  * Instala el handler de notificaciones y el deep-link al tocar una.
@@ -107,20 +131,21 @@ export function setupNotificationHandlers(router: Router): () => void {
     const navigate = (data: Record<string, unknown>) => {
       const url = typeof data.url === 'string' ? data.url : null;
       if (!url) return;
+      markReadByUrl(url);
       const match = url.match(/^paapp:\/\/chat\/([0-9a-f-]{36})$/i);
       if (match && match[1]) {
         // Reset a la lista de chats primero: en cold start (app recién
         // abierta por la notificación) no hay stack todavía, y si solo
         // hacemos replace/push del chat, "volver" no tiene a dónde ir
         // (o tira error). Así el stack queda chats → chat/{id}, siempre.
-        router.replace('/(tabs)/chats');
+        router.replace('/(tabs)/inbox');
         router.push({ pathname: '/chat/[id]', params: { id: match[1] } });
         return;
       }
-      const wallMatch = url.match(/^paapp:\/\/wall\/([0-9a-f-]{36})$/i);
+      const wallMatch = url.match(/^paapp:\/\/wall\/([0-9a-f-]{36})(?:\?comment=([0-9a-f-]{36}))?$/i);
       if (wallMatch && wallMatch[1]) {
         router.replace('/(tabs)/chats');
-        router.push({ pathname: '/wall/[id]', params: { id: wallMatch[1] } });
+        router.push({ pathname: '/wall/[id]', params: { id: wallMatch[1], ...(wallMatch[2] ? { comment: wallMatch[2] } : {}) } });
         return;
       }
       const userMatch = url.match(/^paapp:\/\/user\/([0-9a-f-]{36})$/i);
@@ -136,7 +161,8 @@ export function setupNotificationHandlers(router: Router): () => void {
         return;
       }
       // Recordatorios de eventos y avisos de empleos
-      if (/^paapp:\/\/events$/i.test(url)) router.replace('/events');
+      if (/^paapp:\/\/wall$/i.test(url)) router.replace('/(tabs)/chats');
+      else if (/^paapp:\/\/events$/i.test(url)) router.replace('/events');
       else if (/^paapp:\/\/jobs$/i.test(url)) router.replace('/(tabs)/jobs');
     };
 
@@ -170,31 +196,35 @@ export function setupNotificationHandlers(router: Router): () => void {
       });
     }
 
-    // Tanto el listener como getLastNotificationResponseAsync() pueden
-    // disparar para el MISMO tap en cold start (gotcha documentado de
-    // expo-notifications) — sin este guard, se navega dos veces y el
-    // gesto de "volver" te deja en otra instancia del mismo chat en vez
-    // de en la lista.
-    let lastHandledId: string | null = null;
+    // Cada notificación se abre UNA sola vez por proceso. El listener y
+    // getLastNotificationResponseAsync() disparan para el mismo tap en cold
+    // start, y getLast… sigue devolviendo esa misma respuesta para siempre:
+    // si se vuelve a consultar (p. ej. al remontar una pantalla), navegaba
+    // de nuevo → replace remontaba la pantalla → loop infinito al post.
     const navigateOnce = (response: Notifications.NotificationResponse) => {
       const id = response.notification.request.identifier;
-      if (id && id === lastHandledId) return;
-      lastHandledId = id;
+      if (id) {
+        if (handledResponseIds.has(id)) return;
+        handledResponseIds.add(id);
+      }
       navigate(response.notification.request.content.data as Record<string, unknown>);
     };
 
-    const sub = Notifications.addNotificationResponseReceivedListener(navigateOnce);
+    responseSub?.remove();
+    responseSub = Notifications.addNotificationResponseReceivedListener(navigateOnce);
 
-    // Notificación que abrió la app desde cero (cold start).
-    Notifications.getLastNotificationResponseAsync()
-      .then((response) => {
-        if (response) {
-          navigateOnce(response);
-        }
-      })
-      .catch(() => undefined);
+    // Notificación que abrió la app desde cero (cold start): solo la primera vez.
+    if (!coldStartChecked) {
+      coldStartChecked = true;
+      Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (response) navigateOnce(response);
+        })
+        .catch(() => undefined);
+    }
 
-    return () => sub.remove();
+    // El listener vive mientras viva la app (se instala en el layout raíz).
+    return () => undefined;
   } catch (err) {
     console.warn('[push] Handlers de notificaciones no disponibles:', err);
     return () => undefined;

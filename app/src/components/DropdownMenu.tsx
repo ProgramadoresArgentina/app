@@ -12,6 +12,9 @@ export interface DropdownItem {
   onPress: () => void;
   /** Pinta el item en rojo (acciones tipo cerrar sesión / eliminar). */
   destructive?: boolean;
+  /** Item visible pero no tocable (con `hint` explicando por qué). */
+  disabled?: boolean;
+  hint?: string;
 }
 
 export function DropdownMenu({
@@ -55,6 +58,9 @@ export function DropdownMenu({
               {i > 0 ? <View style={{ height: 1, backgroundColor: t.colors.border }} /> : null}
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: !!item.disabled }}
+                accessibilityHint={item.hint}
+                disabled={item.disabled}
                 onPress={() => {
                   onClose();
                   item.onPress();
@@ -62,12 +68,13 @@ export function DropdownMenu({
                 style={({ pressed }) => ({
                   paddingHorizontal: spacing(4),
                   paddingVertical: spacing(3.5),
-                  opacity: pressed ? 0.6 : 1,
+                  opacity: item.disabled ? 0.45 : pressed ? 0.6 : 1,
                 })}
               >
                 <Body style={{ fontSize: 15, ...(item.destructive ? { color: t.colors.danger } : {}) }}>
                   {item.label}
                 </Body>
+                {item.hint ? <Body muted style={{ fontSize: 12.5, marginTop: 2 }}>{item.hint}</Body> : null}
               </Pressable>
             </React.Fragment>
           ))}

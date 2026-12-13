@@ -3,13 +3,12 @@
  * hacia esa persona (mensaje, bloquear, reportar).
  */
 import React, { useState } from 'react';
-import { Alert, Modal, ScrollView, View } from 'react-native';
+import { Alert, Modal, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Body, Button, Centered, ErrorBanner, Input, Title } from '@/components/ui';
-import { CoinLoader } from '@/components/CoinLoader';
+import { Body, Button, ErrorBanner, Input, Title } from '@/components/ui';
 import { PageHeader } from '@/components/PageHeader';
 import { SoftCard, SoftRow, SoftScreen } from '@/components/SoftUI';
-import { GlassButton, ProfileActionButton, ProfileIconButton, ProfileView } from '@/features/community/components/ProfileView';
+import { GlassButton, ProfileActionButton, ProfileView } from '@/features/community/components/ProfileView';
 import { shareProfile, useIsFollowing, useToggleFollow } from '@/features/social/hooks';
 import { softUI, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
@@ -22,6 +21,9 @@ import {
   usePublicProfile,
   useUnblockUser,
 } from '@/features/community/hooks';
+import { ProfileSkeleton } from '@/components/Skeletons';
+import { ExpandFromOrigin, useCloseExpanded } from '@/components/ExpandFromOrigin';
+import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 
 function ReportModal({
   visible,
@@ -113,6 +115,15 @@ function ReportModal({
 }
 
 export default function PublicProfileScreen() {
+  return (
+    <ExpandFromOrigin bg={softUI.bgMain} fallbackHref="/(tabs)/chats">
+      <PublicProfileContent />
+    </ExpandFromOrigin>
+  );
+}
+
+function PublicProfileContent() {
+  const closeExpanded = useCloseExpanded();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const me = useSession((s) => s.profile);
@@ -121,6 +132,10 @@ export default function PublicProfileScreen() {
   const blockUser = useBlockUser();
   const unblockUser = useUnblockUser();
   const avatar = useMediaUrl(profile.data?.avatar_key);
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((ev) => {
+    scrollY.value = ev.contentOffset.y;
+  });
 
   const [reportOpen, setReportOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -161,29 +176,29 @@ export default function PublicProfileScreen() {
   return (
     <SoftScreen style={{ paddingTop: 0 }}>
       <Stack.Screen options={{ headerShown: false }} />
-      {!profile.data ? <PageHeader onBack={() => router.back()} /> : null}
+      {!profile.data ? <PageHeader onBack={closeExpanded} /> : null}
 
       {profile.isLoading ? (
-        <Centered>
-          <CoinLoader size={90} />
-          <Body muted>Cargando perfil…</Body>
-        </Centered>
+        <ProfileSkeleton />
       ) : profile.isError ? (
         <ErrorBanner
           message={`No pudimos cargar el perfil: ${errorMessage(profile.error)}`}
           onRetry={() => profile.refetch()}
         />
       ) : profile.data ? (
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={{ paddingBottom: spacing(10) }}
           showsVerticalScrollIndicator={false}
         >
           <ProfileView
+            scrollY={scrollY}
             profile={profile.data}
             avatarUrl={avatar.url}
             avatarLoading={avatar.isLoading}
             topLeft={
-              <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={() => router.back()} />
+              <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={closeExpanded} />
             }
             topRight={
               <GlassButton
@@ -197,9 +212,9 @@ export default function PublicProfileScreen() {
                 <ProfileActionButton label="Editar" onPress={() => router.push('/settings/edit-profile')} />
               ) : (
                 <>
-                  <ProfileIconButton
-                    icon="mail-outline"
-                    accessibilityLabel="Enviar mensaje"
+                  <ProfileActionButton
+                    label="Mensaje"
+                    icon="chatbubble-outline"
                     onPress={startDm}
                     disabled={isBlocked}
                   />
@@ -252,7 +267,7 @@ export default function PublicProfileScreen() {
               onClose={() => setReportOpen(false)}
             />
           ) : null}
-        </ScrollView>
+        </Animated.ScrollView>
       ) : null}
     </SoftScreen>
   );

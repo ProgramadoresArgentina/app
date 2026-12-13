@@ -25,11 +25,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
-import { preloadCoin } from '@/components/CoinLoader';
 import { ToastHost } from '@/components/Toast';
 import { PickerLoadingHost } from '@/components/PickerLoading';
 import { queryClient, queryKeys } from '@/lib/queryClient';
 import { registerForPushNotifications, setupNotificationHandlers } from '@/lib/push';
+import { flushOutbox, initSendQueue } from '@/lib/sendQueue';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
 import { useNotificationsRealtime } from '@/features/notifications/hooks';
@@ -50,10 +50,18 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   useNotificationsRealtime();
 
-  // Handler de notificaciones: una sola vez al arrancar.
+  // Handler de notificaciones: una sola vez al arrancar (solo acá: si una
+  // pantalla lo reinstala al montarse, el tap se reprocesa en loop).
   useEffect(() => {
     return setupNotificationHandlers(router);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cola de envío offline: arranca con la app, no con una pestaña puntual
+  // (ahora se entra por Chats y el Muro puede no montarse nunca).
+  useEffect(() => {
+    initSendQueue();
+    void flushOutbox();
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data }) => {
@@ -119,6 +127,9 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         .then(() => {
           ensuring.current = false;
         });
+    } else if (session && profile && !profile.onboarded_at && segments[0] !== 'welcome') {
+      // Primer ingreso: bienvenida (usuario, nombre, rol, provincia).
+      router.replace('/welcome');
     } else if (session && profile && inAuth) {
       router.replace('/(tabs)/chats');
       const target = pendingDeepLink;
@@ -130,6 +141,15 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Sin animación nativa y con fondo transparente: la anima ExpandFromOrigin. */
+const EXPAND_SCREEN_OPTIONS = {
+  headerShown: false,
+  title: '',
+  presentation: 'transparentModal',
+  animation: 'none',
+  contentStyle: { backgroundColor: 'transparent' },
+} as const;
+
 export default function RootLayout() {
   const t = useTheme();
   const [fontsLoaded] = useFonts({
@@ -140,11 +160,6 @@ export default function RootLayout() {
     Inter_700Bold,
     Silkscreen_400Regular,
   });
-
-  // Precalentar el cache de la moneda de loading apenas arranca la app.
-  useEffect(() => {
-    preloadCoin();
-  }, []);
 
   useEffect(() => {
     if (fontsLoaded) SplashScreen.hideAsync();
@@ -168,7 +183,15 @@ export default function RootLayout() {
           >
             <Stack.Screen name="(auth)" options={{ headerShown: false, title: '' }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false, title: '' }} />
+            {/* Estas pantallas animan su propia apertura desde lo que tocaste (ExpandFromOrigin). */}
+            {/* Chats: entrada nativa deslizando desde la derecha (como "Mensaje" desde un perfil). */}
             <Stack.Screen name="chat/[id]/index" options={{ headerShown: false, title: '' }} />
+            {/* Primer mensaje a alguien: header propio (sin el nativo, que mostraba la ruta). */}
+            <Stack.Screen name="chat/pending-dm/[userId]" options={{ headerShown: false, title: '' }} />
+            <Stack.Screen name="file-viewer" options={{ headerShown: false, title: '' }} />
+            <Stack.Screen name="events/[id]" options={EXPAND_SCREEN_OPTIONS} />
+            <Stack.Screen name="wall/[id]" options={EXPAND_SCREEN_OPTIONS} />
+            <Stack.Screen name="user/[id]" options={EXPAND_SCREEN_OPTIONS} />
           </Stack>
           <PickerLoadingHost />
           <ToastHost />

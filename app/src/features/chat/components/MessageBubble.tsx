@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -193,7 +193,7 @@ function MessageBody({ body, mine }: { body: string; mine: boolean }) {
   }, [body]);
 
   return (
-    <Text style={{ fontSize: 16, color: '#fff', lineHeight: 22 }}>
+    <Text style={{ fontFamily: fonts.body, fontSize: 17, color: '#fff', lineHeight: 24 }}>
       {segments.map((seg, i) => {
         if (seg.type === 'mention')
           return (
@@ -259,7 +259,6 @@ function StickerContent({ message }: { message: MessageWithMeta }) {
 const PARA_THRESHOLD = 3;
 
 function ExpandableBody({ body, mine }: { body: string; mine: boolean }) {
-  const t = useTheme();
   const [expanded, setExpanded] = useState(false);
 
   const paragraphs = body.split(/\n{2,}/).filter((p) => p.trim().length > 0);

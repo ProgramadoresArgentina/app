@@ -80,31 +80,6 @@ export const MODALITY_LABELS: Record<JobModality, string> = {
   onsite: 'Presencial',
 };
 
-/** Feed paginado de ofertas activas, con filtros opcionales. */
-export function useJobs(filters: JobFilters, page: number) {
-  return useQuery({
-    queryKey: queryKeys.jobs({ ...filters, page }),
-    queryFn: async (): Promise<{ items: Job[]; hasMore: boolean }> => {
-      let q = supabase
-        .from('jobs')
-        .select('*')
-        .eq('is_active', true)
-        .order('created_at', { ascending: false })
-        .range(0, (page + 1) * JOBS_PAGE_SIZE); // acumulado: páginas 0..page
-      if (filters.seniority) q = q.eq('seniority', filters.seniority);
-      if (filters.modality) q = q.eq('modality', filters.modality);
-      if (filters.stack) q = q.contains('stack', [filters.stack.trim().toLowerCase()]);
-      if (filters.location) q = q.ilike('location', `%${filters.location.trim()}%`);
-      const { data, error } = await q;
-      if (error) throw error;
-      const rows = (data ?? []) as Job[];
-      const limit = (page + 1) * JOBS_PAGE_SIZE;
-      return { items: rows.slice(0, limit), hasMore: rows.length > limit };
-    },
-    placeholderData: (prev) => prev,
-  });
-}
-
 export function useJob(id: string | undefined) {
   return useQuery({
     queryKey: queryKeys.job(id ?? ''),
@@ -393,20 +368,6 @@ export function useModDeleteMessage() {
 // ════════════════════════════════════════════════════════════════
 // DM
 // ════════════════════════════════════════════════════════════════
-
-export function useCreateDm() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (otherUserId: string): Promise<string> => {
-      const { data, error } = await supabase.rpc('create_dm', { p_other_user: otherUserId });
-      if (error) throw error;
-      return data as string;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.chats });
-    },
-  });
-}
 
 // ════════════════════════════════════════════════════════════════
 // Helpers

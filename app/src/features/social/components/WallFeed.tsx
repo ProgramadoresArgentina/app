@@ -10,26 +10,33 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { es } from 'date-fns/locale';
 
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
 import { useMediaUrl } from '@/lib/media';
-import { avatarGradient, fonts, palette, softUI, spacing } from '@/theme';
+import { fonts, palette, softUI, spacing } from '@/theme';
 import {
-  sharePost,
+  useCommentActivity,
   useMyLikes,
+  type CommentActivity,
   type WallPost,
   type WallScope,
 } from '@/features/social/hooks';
 import { LinkifiedText, WallLinkPreview, extractLink } from './WallLinkPreview';
-import { LikeButton } from './LikeButton';
+import { PeopleToFollow } from './PeopleToFollow';
+import { ReactionBar } from './ReactionBar';
+import { PostCardSkeleton } from '@/components/Skeletons';
+import { useReactions, type PostReactions } from '@/features/social/discover';
 import { Skeleton } from '@/components/Effects';
 import { checkSeenVisibility, registerSeenTarget, useUnseenCounts } from '../seen';
+import { openFrom } from '@/lib/expandTransition';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** Avatar del autor; la línea del hilo pasa por su centro. */
+const AVATAR = 40;
 
 function shortTime(iso: string): string {
   return formatDistanceToNowStrict(new Date(iso), { locale: es })
@@ -75,7 +82,18 @@ function ActionPill({
   );
 }
 
-export function FeedItem({ post, liked }: { post: WallPost; liked: boolean }) {
+export function FeedItem({
+  post,
+  liked,
+  reactions,
+  last = false,
+}: {
+  post: WallPost;
+  liked: boolean;
+  reactions?: PostReactions;
+  /** Último del hilo: la línea no sigue hacia abajo. */
+  last?: boolean;
+}) {
   const router = useRouter();
   const image = useMediaUrl(post.image_key);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -83,22 +101,28 @@ export function FeedItem({ post, liked }: { post: WallPost; liked: boolean }) {
   const link = post.image_key ? null : extractLink(post.body);
   const ratio = post.image_width && post.image_height ? post.image_height / post.image_width : 0.66;
   const likes = post.likes_count;
-  const openPost = () => router.push({ pathname: '/wall/[id]', params: { id: post.id } });
+  const rootRef = useRef<ViewInstance>(null);
+  const avatarRef = useRef<ViewInstance>(null);
+  // Se abren creciendo desde lo que tocaste (ExpandFromOrigin).
+  const openPost = () =>
+    openFrom(rootRef.current, softUI.bgCard, () => router.push({ pathname: '/wall/[id]', params: { id: post.id } }), 0);
+  const openAuthor = () => openFrom(avatarRef.current, softUI.bgCard, () => router.push(`/user/${post.author_id}`), 15);
 
   const firstLiker = post.likers[0];
 
   return (
-    <View style={[styles.item, styles.itemHighlight]}>
+    <View ref={rootRef} collapsable={false} style={styles.item}>
 
       <View style={{ flex: 1 }}>
         {/* Autor + acción + hora */}
         <View style={styles.headRow}>
           <Pressable
+            ref={avatarRef}
             accessibilityRole="button"
             accessibilityLabel={`Ver perfil de ${post.author?.display_name ?? 'autor'}`}
-            onPress={() => router.push(`/user/${post.author_id}`)}
+            onPress={openAuthor}
           >
-            <KeyAvatar name={post.author?.display_name ?? '?'} avatarKey={post.author?.avatar_key} size={30} />
+            <KeyAvatar name={post.author?.display_name ?? '?'} avatarKey={post.author?.avatar_key} size={AVATAR} />
           </Pressable>
           <Text style={styles.headText} numberOfLines={1}>
             <Text style={styles.headName}>{post.author?.display_name ?? 'Alguien'}</Text> {actionOf(post)}
@@ -107,7 +131,7 @@ export function FeedItem({ post, liked }: { post: WallPost; liked: boolean }) {
         </View>
 
         {/* Hilo */}
-        <View style={styles.thread}>
+        <View style={[styles.thread, last && styles.threadLast]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Abrir post" onPress={openPost} style={{ gap: spacing(3) }}>
             {post.body ? <LinkifiedText text={post.body} style={styles.body} numberOfLines={6} /> : null}
             {post.image_key ? (
@@ -134,7 +158,7 @@ export function FeedItem({ post, liked }: { post: WallPost; liked: boolean }) {
               <View style={{ flexDirection: 'row' }}>
                 {post.likers.slice(0, 3).map((u, i) => (
                   <View key={u.id} style={[styles.stackItem, { marginLeft: i === 0 ? 0 : -8, zIndex: 3 - i }]}>
-                    <KeyAvatar name={u.display_name} avatarKey={u.avatar_key} size={20} />
+                    <KeyAvatar name={u.display_name} avatarKey={u.avatar_key} size={22} />
                   </View>
                 ))}
               </View>
@@ -152,19 +176,23 @@ export function FeedItem({ post, liked }: { post: WallPost; liked: boolean }) {
             </View>
           ) : null}
 
-          {/* Acciones */}
-          <View style={styles.actions}>
-            <LikeButton postId={post.id} liked={liked} count={likes} size="sm" />
-            <ActionPill
-              icon="chatbubble-outline"
-              label={post.comments_count > 0 ? String(post.comments_count) : 'Comentar'}
-              accessibilityLabel="Ver comentarios"
-              onPress={openPost}
-            />
-            <View style={{ flex: 1 }} />
-            <ActionPill icon="share-outline" accessibilityLabel="Compartir post" onPress={() => void sharePost(post)} />
+          {/* Reacciones (❤️ incluido) + comentarios */}
+          <View style={{ marginTop: spacing(1.5) }}>
+          <ReactionBar
+            postId={post.id}
+            reactions={reactions}
+            liked={liked}
+            likesCount={likes}
+            trailing={
+              <ActionPill
+                icon="chatbubble-outline"
+                label={post.comments_count > 0 ? String(post.comments_count) : 'Comentar'}
+                accessibilityLabel="Ver comentarios"
+                onPress={openPost}
+              />
+            }
+          />
           </View>
-
         </View>
       </View>
     </View>
@@ -199,12 +227,15 @@ export function WallFeedHeader({
   followingIds,
   headerRef,
   sticky = false,
+  onToTop,
 }: {
   scope: WallScope;
   onScopeChange: (s: WallScope) => void;
   followingIds?: string[];
   headerRef?: React.Ref<ViewInstance>;
   sticky?: boolean;
+  /** Barra fija: botón "Volver" (arriba de todo) al lado del título. */
+  onToTop?: () => void;
 }) {
   const unseen = useUnseenCounts(followingIds);
   const tabs: { key: WallScope; label: string; count: number }[] = [
@@ -217,7 +248,21 @@ export function WallFeedHeader({
       collapsable={false}
       style={[{ paddingHorizontal: spacing(4), gap: spacing(3), paddingBottom: spacing(2) }, sticky && styles.stickyHeader]}
     >
-      <Text style={styles.sectionTitle}>Posts</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.sectionTitle}>Publicaciones</Text>
+        {onToTop ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Volver arriba"
+            onPress={onToTop}
+            hitSlop={8}
+            style={({ pressed }) => [styles.toTop, { opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Ionicons name="arrow-up" size={14} color={softUI.textPrimary} />
+            <Text style={styles.toTopText}>Volver</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <View style={{ flexDirection: 'row', gap: spacing(2) }}>
         {tabs.map((tb) => {
           const sel = scope === tb.key;
@@ -229,18 +274,10 @@ export function WallFeedHeader({
               onPress={() => onScopeChange(tb.key)}
               style={[styles.tab, sel && styles.tabOn]}
             >
-              {sel ? (
-                <LinearGradient
-                  colors={TAB_GRADIENT[tb.key]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              ) : null}
               <Text style={[styles.tabText, sel && styles.tabTextOn]}>{tb.label}</Text>
               {tb.count > 0 ? (
-                <View style={styles.tabCount} accessibilityLabel={`${tb.count} posts sin ver`}>
-                  <Text style={styles.tabCountText}>{tb.count > 99 ? '+99' : tb.count}</Text>
+                <View style={[styles.tabCount, sel && styles.tabCountOn]} accessibilityLabel={`${tb.count} publicaciones sin ver`}>
+                  <Text style={[styles.tabCountText, sel && { color: palette.blanco }]}>{tb.count > 99 ? '+99' : tb.count}</Text>
                 </View>
               ) : null}
             </Pressable>
@@ -249,6 +286,81 @@ export function WallFeedHeader({
       </View>
     </View>
   );
+}
+
+/**
+ * Comentario en la línea de tiempo, con la misma estructura que un post:
+ * arriba la publicación original (autor + texto + foto), y colgando del
+ * mismo hilo, quien comentó y su comentario. Tocar → abre la publicación.
+ */
+export function CommentFeedItem({ item, last = false }: { item: CommentActivity; last?: boolean }) {
+  const router = useRouter();
+  const rootRef = useRef<ViewInstance>(null);
+  const post = item.post!;
+  const image = useMediaUrl(post.image_key);
+  const openPost = () =>
+    openFrom(rootRef.current, softUI.bgCard, () => router.push({ pathname: '/wall/[id]', params: { id: post.id } }), 0);
+  const openUser = (uid: string) => router.push(`/user/${uid}`);
+  return (
+    <View ref={rootRef} collapsable={false} style={styles.item}>
+      <View style={{ flex: 1 }}>
+      {/* Publicación original */}
+      <View style={styles.headRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${post.author?.display_name ?? 'autor'}`} onPress={() => openUser(post.author_id)}>
+          <KeyAvatar name={post.author?.display_name ?? '?'} avatarKey={post.author?.avatar_key} size={AVATAR} />
+        </Pressable>
+        <Text style={styles.headText} numberOfLines={1}>
+          <Text style={styles.headName}>{post.author?.display_name ?? 'Alguien'}</Text> publicó
+        </Text>
+        <Text style={styles.time}>{shortTime(post.created_at)}</Text>
+      </View>
+      <View style={[styles.thread, { paddingBottom: spacing(4) }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Abrir publicación" onPress={openPost} style={{ gap: spacing(3) }}>
+          {post.body ? <LinkifiedText text={post.body} style={styles.body} numberOfLines={4} /> : null}
+          {post.image_key ? (
+            <View style={[styles.image, { aspectRatio: 1.6 }]}>
+              {image.url ? (
+                <Image source={{ uri: image.url }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+              ) : (
+                <Skeleton style={StyleSheet.absoluteFill} />
+              )}
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+
+      {/* Comentario (respuesta en el hilo) */}
+      <View style={styles.headRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${item.author?.display_name ?? 'autor'}`} onPress={() => openUser(item.author_id)}>
+          <KeyAvatar name={item.author?.display_name ?? '?'} avatarKey={item.author?.avatar_key} size={AVATAR} />
+        </Pressable>
+        <Text style={styles.headText} numberOfLines={1}>
+          <Text style={styles.headName}>{item.author?.display_name ?? 'Alguien'}</Text> comentó
+        </Text>
+        <Text style={styles.time}>{shortTime(item.created_at)}</Text>
+      </View>
+      <View style={[styles.thread, last && styles.threadLast]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Ver comentario" onPress={openPost} style={{ gap: spacing(3) }}>
+          <LinkifiedText text={item.body} style={styles.body} numberOfLines={5} />
+          <View style={styles.seeThread}>
+            <Ionicons name="chatbubble-outline" size={15} color={softUI.textSecondary} />
+            <Text style={styles.seeThreadText}>Ver conversación</Text>
+          </View>
+        </Pressable>
+      </View>
+      </View>
+    </View>
+  );
+}
+
+/** Une publicaciones y comentarios por fecha (más nuevo primero). */
+export type TimelineEntry = { kind: 'post'; at: string; post: WallPost } | { kind: 'comment'; at: string; comment: CommentActivity };
+export function mergeTimeline(posts: WallPost[], comments: CommentActivity[] | undefined, bounded = true): TimelineEntry[] {
+  // Solo comentarios dentro del rango ya cargado de posts (si no, se amontonan al final).
+  const oldest = bounded && posts.length ? posts[posts.length - 1]!.created_at : '';
+  const entries: TimelineEntry[] = posts.map((p) => ({ kind: 'post', at: p.created_at, post: p }));
+  for (const c of comments ?? []) if (c.created_at >= oldest) entries.push({ kind: 'comment', at: c.created_at, comment: c });
+  return entries.sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export function WallFeed({
@@ -274,21 +386,29 @@ export function WallFeed({
 }) {
   const myLikes = useMyLikes();
   const liked = new Set(myLikes.data ?? []);
+  const reactions = useReactions(posts.map((p) => p.id));
+  const comments = useCommentActivity({ scope });
+  const timeline = mergeTimeline(posts, comments.data);
   return (
     <View style={{ paddingTop: spacing(8) }}>
       <WallFeedHeader scope={scope} onScopeChange={onScopeChange} followingIds={followingIds} headerRef={headerRef} />
 
       {loading ? (
-        <ActivityIndicator color={softUI.textPrimary} style={{ marginVertical: spacing(8) }} />
+        <View style={{ gap: spacing(2), marginTop: spacing(2) }}>
+          <PostCardSkeleton image />
+          <PostCardSkeleton />
+          <PostCardSkeleton />
+        </View>
       ) : posts.length === 0 ? (
+        <>
         <View style={styles.empty}>
           <Ionicons name={scope === 'following' ? 'people-outline' : 'chatbubbles-outline'} size={32} color={softUI.textSecondary} />
           <Text style={styles.emptyText}>
             {scope === 'following'
               ? followingCount === 0
-                ? 'Todavía no seguís a nadie. Mirá "Todos" para descubrir gente y seguirla desde su perfil.'
+                ? 'Todavía no seguís a nadie. Seguí a gente de la comunidad y vas a ver acá lo que publica.'
                 : 'La gente que seguís todavía no publicó nada.'
-              : 'Todavía no hay posts. ¡Publicá el primero desde arriba!'}
+              : 'Todavía no hay publicaciones. ¡Publicá la primera desde arriba!'}
           </Text>
           {scope === 'following' ? (
             <Pressable accessibilityRole="button" onPress={() => onScopeChange('all')} style={styles.emptyBtn}>
@@ -296,12 +416,31 @@ export function WallFeed({
             </Pressable>
           ) : null}
         </View>
+        {/* Sin nadie a quien seguir todavía: sugerencias acá mismo. */}
+        {scope === 'following' ? <PeopleToFollow title="Empezá siguiendo a…" /> : null}
+        </>
       ) : (
-        posts.map((p) => (
-          <SeenTracker key={p.id} id={p.id}>
-            <FeedItem post={p} liked={liked.has(p.id)} />
-          </SeenTracker>
-        ))
+        // Aire entre los filtros y la primera publicación.
+        <View style={{ paddingTop: spacing(5) }}>
+        {timeline.map((e, i) => (
+          <React.Fragment key={e.kind === 'post' ? e.post.id : `c-${e.comment.id}`}>
+            {e.kind === 'post' ? (
+              <SeenTracker id={e.post.id}>
+                <FeedItem
+                  post={e.post}
+                  liked={liked.has(e.post.id)}
+                  reactions={reactions.data?.[e.post.id]}
+                  last={i === timeline.length - 1 || i === 2}
+                />
+              </SeenTracker>
+            ) : (
+              <CommentFeedItem item={e.comment} last={i === timeline.length - 1 || i === 2} />
+            )}
+            {/* Sugerencias entre publicaciones (después de la 3ª). */}
+            {i === 2 ? <PeopleToFollow /> : null}
+          </React.Fragment>
+        ))}
+        </View>
       )}
 
       {loadingMore ? <ActivityIndicator color={softUI.textSecondary} style={{ marginVertical: spacing(4) }} /> : null}
@@ -309,13 +448,37 @@ export function WallFeed({
   );
 }
 
-/** Seleccionado: degradé con los colores de los avatares (fijo, no el avatar de cada uno). */
-const TAB_GRADIENT: Record<WallScope, readonly [string, string]> = {
-  all: avatarGradient,
-  following: [palette.avatarNaranja, palette.avatarAmarillo],
-};
 
 const styles = StyleSheet.create({
+  seeThread: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  seeThreadText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: softUI.textSecondary,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  toTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 30,
+    paddingHorizontal: spacing(3),
+    borderRadius: 15,
+    backgroundColor: softUI.bgCardHover,
+  },
+  toTopText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: softUI.textPrimary,
+  },
   stickyHeader: {
     paddingTop: spacing(3),
     backgroundColor: softUI.bgMain,
@@ -338,8 +501,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'transparent',
   },
+  // Seleccionado: fondo blanco, letra negra.
   tabOn: {
-    overflow: 'hidden',
+    backgroundColor: palette.blanco,
     borderColor: 'transparent',
   },
   tabText: {
@@ -349,7 +513,10 @@ const styles = StyleSheet.create({
   },
   tabTextOn: {
     fontFamily: fonts.bodyBold,
-    color: softUI.bgMain,
+    color: palette.pozo,
+  },
+  tabCountOn: {
+    backgroundColor: palette.pozo,
   },
   tabCount: {
     minWidth: 20,
@@ -365,28 +532,25 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: softUI.bgMain,
   },
+  // Sin fondo: las publicaciones forman un hilo. La línea de cada una baja
+  // desde su avatar hasta el borde inferior y empalma con el avatar de la
+  // siguiente (sin espacio vertical entre items). Margen 16, como
+  // "Nueva publicación" y las tabs.
   item: {
     flexDirection: 'row',
     gap: spacing(3),
     paddingHorizontal: spacing(4),
-    paddingVertical: spacing(4),
-  },
-  itemHighlight: {
-    backgroundColor: softUI.bgCard,
-    borderRadius: softUI.radiusCard,
-    marginHorizontal: spacing(2),
-    marginBottom: spacing(2),
-    paddingHorizontal: spacing(3),
   },
   headRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing(2),
+    gap: spacing(3),
+    zIndex: 1, // el avatar queda por encima de la línea del hilo
   },
   headText: {
     flex: 1,
     fontFamily: fonts.body,
-    fontSize: 13.5,
+    fontSize: 15,
     color: softUI.textSecondary,
   },
   headName: {
@@ -395,21 +559,28 @@ const styles = StyleSheet.create({
   },
   time: {
     fontFamily: fonts.body,
-    fontSize: 12,
+    fontSize: 13,
     color: softUI.textSecondary,
   },
   thread: {
-    marginLeft: 14, // centro del avatar (30/2 - 1)
-    borderLeftWidth: 1.5,
+    marginLeft: AVATAR / 2 - 1, // centro del avatar
+    borderLeftWidth: 2,
     borderLeftColor: softUI.bgCardHover,
-    paddingLeft: spacing(3) + 9,
-    paddingTop: spacing(2),
+    // El contenido arranca alineado con el nombre (avatar + gap).
+    paddingLeft: AVATAR + spacing(3) - (AVATAR / 2 - 1) - 2,
+    // El texto arranca pegado al nombre (sube por debajo de la fila del avatar).
+    marginTop: -spacing(3),
+    paddingTop: 0,
+    paddingBottom: spacing(6),
     gap: spacing(3),
+  },
+  threadLast: {
+    borderLeftColor: 'transparent',
   },
   body: {
     fontFamily: fonts.body,
-    fontSize: 14.5,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 23,
     color: softUI.textPrimary,
   },
   image: {
@@ -422,11 +593,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing(2),
+    marginTop: spacing(2),
   },
   likersText: {
     flex: 1,
     fontFamily: fonts.body,
-    fontSize: 12.5,
+    fontSize: 13.5,
     color: softUI.textSecondary,
   },
   stackItem: {
@@ -434,16 +606,11 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: softUI.bgMain,
   },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing(2),
-  },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 32,
+    height: 34,
     paddingHorizontal: spacing(3),
     borderRadius: softUI.radiusPill,
     backgroundColor: softUI.bgCardHover,
@@ -453,7 +620,7 @@ const styles = StyleSheet.create({
   },
   pillText: {
     fontFamily: fonts.bodyMedium,
-    fontSize: 13,
+    fontSize: 14,
     color: softUI.textPrimary,
   },
   empty: {

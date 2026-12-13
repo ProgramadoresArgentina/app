@@ -13,6 +13,64 @@ const TYPING_THROTTLE_MS = 2000;
 const TYPING_EXPIRE_MS = 4000;
 
 /**
+ * Un canal `presence:{scope}` compartido (conteo de referencias): el Muro y
+ * la pestaña Chats lo usan a la vez, y abrir/cerrar uno no corta al otro.
+ */
+interface PresenceEntry {
+  channel: RealtimeChannel;
+  online: Set<string>;
+  subs: Set<() => void>;
+  refs: number;
+  subscribed: boolean;
+  tracking: boolean;
+}
+
+const presenceRegistry = new Map<string, PresenceEntry>();
+
+function syncPresenceTracking(entry: PresenceEntry, userId: string, show: boolean) {
+  if (!entry.subscribed || entry.tracking === show) return;
+  entry.tracking = show;
+  if (show) void entry.channel.track({ user_id: userId, at: new Date().toISOString() });
+  else void entry.channel.untrack();
+}
+
+function acquirePresence(scope: string, userId: string): PresenceEntry {
+  const existing = presenceRegistry.get(scope);
+  if (existing) {
+    existing.refs += 1;
+    return existing;
+  }
+  const topic = `presence:${scope}`;
+  // Defensivo: un canal viejo con este topic (remount rápido) hace que el
+  // cliente de realtime tire error al resuscribir; lo sacamos primero.
+  for (const stale of supabase.getChannels()) {
+    if (stale.topic === topic || stale.topic === `realtime:${topic}`) void supabase.removeChannel(stale);
+  }
+  const channel = supabase.channel(topic, { config: { presence: { key: userId } } });
+  const entry: PresenceEntry = { channel, online: new Set(), subs: new Set(), refs: 1, subscribed: false, tracking: false };
+  channel.on('presence', { event: 'sync' }, () => {
+    entry.online = new Set(Object.keys(channel.presenceState()));
+    entry.subs.forEach((fn) => fn());
+  });
+  channel.subscribe((status) => {
+    if (status !== 'SUBSCRIBED') return;
+    entry.subscribed = true;
+    syncPresenceTracking(entry, userId, useSession.getState().profile?.show_presence ?? false);
+  });
+  presenceRegistry.set(scope, entry);
+  return entry;
+}
+
+function releasePresence(scope: string) {
+  const entry = presenceRegistry.get(scope);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs > 0) return;
+  presenceRegistry.delete(scope);
+  void supabase.removeChannel(entry.channel);
+}
+
+/**
  * Set de user_ids online en un canal de presencia.
  * Usá 'global' para el indicador de la lista de chats, o un
  * conversationId para presencia por conversación.
@@ -21,38 +79,26 @@ export function usePresence(scope: string | 'global'): Set<string> {
   const userId = useSession((s) => s.session?.user.id);
   const showPresence = useSession((s) => s.profile?.show_presence ?? false);
   const [online, setOnline] = useState<Set<string>>(new Set());
+  const entryRef = useRef<PresenceEntry | null>(null);
 
   useEffect(() => {
     if (!userId) return;
-    const topic = `presence:${scope}`;
-    // Defensivo: un remount rápido (deep link desde notificación en cold
-    // start, doble navegación) puede disparar este efecto de nuevo antes de
-    // que el removeChannel async del montaje anterior termine, y el cliente
-    // de realtime tira error al intentar resuscribir el mismo topic. Si
-    // queda un canal viejo con este topic, lo sacamos primero.
-    for (const stale of supabase.getChannels()) {
-      if (stale.topic === topic || stale.topic === `realtime:${topic}`) {
-        void supabase.removeChannel(stale);
-      }
-    }
-    const channel = supabase.channel(topic, {
-      config: { presence: { key: userId } },
-    });
-
-    channel.on('presence', { event: 'sync' }, () => {
-      setOnline(new Set(Object.keys(channel.presenceState())));
-    });
-
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED' && showPresence) {
-        void channel.track({ user_id: userId, at: new Date().toISOString() });
-      }
-    });
-
+    const entry = acquirePresence(scope, userId);
+    entryRef.current = entry;
+    const sync = () => setOnline(new Set(entry.online));
+    entry.subs.add(sync);
+    sync();
     return () => {
-      void supabase.removeChannel(channel);
+      entry.subs.delete(sync);
+      entryRef.current = null;
+      releasePresence(scope);
     };
-  }, [scope, userId, showPresence]);
+  }, [scope, userId]);
+
+  // Mostrar/ocultar mi presencia si cambio la preferencia.
+  useEffect(() => {
+    if (userId && entryRef.current) syncPresenceTracking(entryRef.current, userId, showPresence);
+  }, [showPresence, userId]);
 
   return online;
 }

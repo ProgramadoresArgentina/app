@@ -10,8 +10,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
-  TextInputProps,
   View,
   ViewStyle,
 } from 'react-native';
@@ -26,29 +24,6 @@ export function SoftScreen({ children, style }: { children: React.ReactNode; sty
   return (
     <View style={[{ flex: 1, backgroundColor: softUI.bgMain, paddingTop: insets.top }, style]}>
       {children}
-    </View>
-  );
-}
-
-/** Header compacto e integrado al fondo, con botón circular opcional a cada lado. */
-export function SoftHeader({
-  title,
-  onBack,
-  right,
-}: {
-  title: string;
-  onBack?: () => void;
-  right?: React.ReactNode;
-}) {
-  return (
-    <View style={styles.header}>
-      {onBack ? (
-        <SoftCircleButton icon="chevron-back" onPress={onBack} accessibilityLabel="Volver" />
-      ) : (
-        <View style={styles.circleButtonPlaceholder} />
-      )}
-      <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
-      {right ?? <View style={styles.circleButtonPlaceholder} />}
     </View>
   );
 }
@@ -144,38 +119,6 @@ export function SoftRow({
   );
 }
 
-export function SoftInput({
-  label,
-  error,
-  style,
-  ...rest
-}: TextInputProps & { label?: string; error?: string }) {
-  return (
-    <View style={{ gap: 6 }}>
-      {label ? <Text style={styles.inputLabel}>{label}</Text> : null}
-      <TextInput
-        placeholderTextColor={softUI.textSecondary}
-        style={[styles.input, error && { borderColor: softUI.danger }, style]}
-        {...rest}
-      />
-      {error ? <Text style={styles.inputError}>{error}</Text> : null}
-    </View>
-  );
-}
-
-export function SoftTag({ label, selected, onPress }: { label: string; selected?: boolean; onPress?: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={[styles.tag, selected && styles.tagSelected]}
-    >
-      <Text style={[styles.tagLabel, selected && styles.tagLabelSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 export function SoftSwitch({ value, onValueChange }: { value: boolean; onValueChange: (v: boolean) => void }) {
   return (
     <Switch
@@ -185,36 +128,6 @@ export function SoftSwitch({ value, onValueChange }: { value: boolean; onValueCh
       thumbColor={value ? softUI.bgMain : softUI.textPrimary}
       ios_backgroundColor="rgba(255,255,255,0.12)"
     />
-  );
-}
-
-/** Pill de acción final: ancho completo, fondo blanco, alineada al padding lateral. */
-export function SoftPillButton({
-  label,
-  onPress,
-  icon,
-  tintColor = '#0B0B0D',
-  loading,
-  style,
-}: {
-  label: string;
-  onPress: () => void;
-  icon?: IoniconsName;
-  tintColor?: string;
-  loading?: boolean;
-  style?: ViewStyle;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      disabled={loading}
-      style={({ pressed }) => [styles.pill, { opacity: pressed || loading ? 0.75 : 1 }, style]}
-    >
-      {icon ? <Ionicons name={icon} size={18} color={tintColor} style={{ marginRight: 8 }} /> : null}
-      <Text style={[styles.pillLabel, { color: tintColor }]}>{label}</Text>
-    </Pressable>
   );
 }
 

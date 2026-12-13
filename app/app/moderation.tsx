@@ -17,6 +17,7 @@ import {
   type ReportWithMeta,
 } from '@/features/community/hooks';
 import type { ReportStatus } from '@/lib/types';
+import { ListSkeleton } from '@/components/Skeletons';
 
 type StatusFilter = ReportStatus | 'all';
 
@@ -229,10 +230,7 @@ export default function ModerationScreen() {
       {actionError ? <ErrorBanner message={actionError} /> : null}
 
       {reports.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando reportes…</Body>
-        </Centered>
+        <ListSkeleton rows={5} />
       ) : reports.isError ? (
         <ErrorBanner
           message={`No pudimos cargar los reportes: ${errorMessage(reports.error)}`}

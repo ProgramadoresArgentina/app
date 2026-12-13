@@ -91,7 +91,7 @@ export default function NewWallPost() {
         <Pressable accessibilityRole="button" accessibilityLabel="Cancelar" onPress={() => router.back()} style={styles.round}>
           <Ionicons name="close" size={22} color={softUI.textPrimary} />
         </Pressable>
-        <Text style={styles.headerTitle}>Nuevo post</Text>
+        <Text style={styles.headerTitle}>Nueva publicación</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Publicar"

@@ -4,22 +4,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { Tabs, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BAR_H, FloatingTabBar, TabBarCircleButton, TabDot, type TabItemConfig } from '@/components/FloatingTabBar';
+import { BAR_H, FloatingTabBar, TabBarCircleButton, type TabItemConfig } from '@/components/FloatingTabBar';
 import { Avatar } from '@/components/ui';
-import { isMutedChat } from '@/features/chat/chatList';
-import { useChats } from '@/features/chat/useChats';
 import { useNotifications } from '@/features/notifications/hooks';
+import { useChats } from '@/features/chat/useChats';
+import { useFollowingIds } from '@/features/social/hooks';
+import { useUnseenCounts } from '@/features/social/seen';
 import { useMediaUrl } from '@/lib/media';
 import { useSession } from '@/stores/session';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
-
-/** Punto rojo en el Muro si hay mensajes sin leer en chats no silenciados. */
-function ChatsUnreadDot() {
-  const t = useTheme();
-  const { data } = useChats();
-  const any = (data ?? []).some((i) => i.membership.unread_count > 0 && !isMutedChat(i));
-  return any ? <TabDot color={t.colors.danger} /> : null;
-}
+import { fonts, palette, softUI, spacing } from '@/theme';
 
 // Orden = orden en la barra. Posts (editorial) sigue oculto; su ruta existe
 // para los links de notificaciones.
@@ -28,12 +21,41 @@ const TAB_ITEMS: Record<string, TabItemConfig> = {
     label: 'Muro',
     icon: 'home-outline',
     iconActive: 'home',
-    badge: <ChatsUnreadDot />,
+    badge: <WallUnseenBadge />,
   },
+  inbox: { label: 'Chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', badge: <ChatsUnreadBadge /> },
   events: { label: 'Eventos', icon: 'calendar-outline', iconActive: 'calendar' },
   // Trabajos: oculto del menú por ahora (la ruta sigue existiendo).
   // Perfil no va en la pill: vive en el círculo de la derecha (tu avatar).
+  // Badges: Muro (publicaciones sin ver) y Chats (sin leer). Eventos no lleva.
 };
+
+/** Publicaciones que todavía no viste en el Muro (las mismas que cuenta la tab "Todos"). */
+function WallUnseenBadge() {
+  const following = useFollowingIds();
+  const unseen = useUnseenCounts(following.data);
+  return <CountBadge n={unseen.all} label="publicaciones sin ver" />;
+}
+
+/** Cantidad de chats con mensajes sin leer (sin contar los silenciados). */
+function ChatsUnreadBadge() {
+  const chats = useChats();
+  const now = Date.now();
+  const n = (chats.data ?? []).filter(
+    (c) => c.membership.unread_count > 0 && !(c.membership.muted_until && new Date(c.membership.muted_until).getTime() > now)
+  ).length;
+  return <CountBadge n={n} label="chats sin leer" />;
+}
+
+/** Badge rojo con número para los ítems de la barra. */
+function CountBadge({ n, label }: { n: number; label: string }) {
+  if (!n) return null;
+  return (
+    <View style={styles.chatsBadge} accessibilityLabel={`${n} ${label}`}>
+      <Text style={styles.chatsBadgeText}>{n > 99 ? '99+' : n}</Text>
+    </View>
+  );
+}
 
 type MenuItem = {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -47,7 +69,6 @@ type MenuItem = {
  * (Ver perfil primero). Con el aro blanco cuando estás en tu perfil.
  */
 function TabMenu({ onProfile }: { onProfile: boolean }) {
-  const t = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
@@ -67,7 +88,14 @@ function TabMenu({ onProfile }: { onProfile: boolean }) {
   return (
     <>
       <View>
-        <TabBarCircleButton bare accessibilityLabel="Tu perfil y menú" onPress={() => setOpen(true)}>
+        <TabBarCircleButton
+          bare
+          accessibilityLabel={unread > 0 ? `Tu perfil y menú, ${unread} notificaciones sin leer` : 'Tu perfil y menú'}
+          onPress={() => {
+            setOpen(true);
+            void notifications.refetch();
+          }}
+        >
           {/* Tu avatar llenando el círculo (aro blanco si estás en tu perfil) + ícono de menú. */}
           <View style={[styles.profileItem, onProfile && styles.profileItemOn]}>
             <Avatar name={profile?.display_name ?? '?'} uri={avatar.url} loading={avatar.isLoading} size={onProfile ? BAR_H - 8 : BAR_H - 2} />
@@ -76,10 +104,9 @@ function TabMenu({ onProfile }: { onProfile: boolean }) {
             <Ionicons name="menu" size={13} color={softUI.textPrimary} />
           </View>
         </TabBarCircleButton>
+        {/* Notificaciones sin leer: solo un punto de color (el número está en el menú). */}
         {unread > 0 ? (
-          <View style={{ position: 'absolute', top: 0, right: 0 }} pointerEvents="none">
-            <TabDot color={t.colors.danger} />
-          </View>
+          <View style={styles.notifDot} pointerEvents="none" accessibilityLabel={`${unread} notificaciones sin leer`} />
         ) : null}
       </View>
 
@@ -117,6 +144,9 @@ function TabMenu({ onProfile }: { onProfile: boolean }) {
   );
 }
 
+// Al abrir la app arranca en el Muro (inicio).
+export const unstable_settings = { initialRouteName: 'chats' };
+
 export default function TabsLayout() {
   return (
     <Tabs
@@ -124,6 +154,7 @@ export default function TabsLayout() {
       tabBar={(props) => <FloatingTabBar {...props} items={TAB_ITEMS} trailing={({ routeName }) => <TabMenu onProfile={routeName === 'settings'} />} />}
     >
       <Tabs.Screen name="chats" options={{ title: 'Muro' }} />
+      <Tabs.Screen name="inbox" options={{ title: 'Chats' }} />
       <Tabs.Screen name="events" options={{ title: 'Eventos' }} />
       <Tabs.Screen name="posts" options={{ title: 'Posts', href: null }} />
       <Tabs.Screen name="jobs" options={{ title: 'Trabajos', href: null }} />
@@ -144,6 +175,23 @@ const styles = StyleSheet.create({
   profileItemOn: {
     borderWidth: 2,
     borderColor: softUI.textPrimary,
+  },
+  chatsBadge: {
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: palette.rojo,
+    borderWidth: 2,
+    borderColor: softUI.bgCardHover,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatsBadgeText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: softUI.textPrimary,
   },
   menuBadge: {
     position: 'absolute',
@@ -189,18 +237,32 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: softUI.textPrimary,
   },
+  notifDot: {
+    position: 'absolute',
+    top: 1,
+    right: 1,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: palette.rojo,
+    borderWidth: 2.5,
+    borderColor: softUI.bgMain,
+    // Arriba de la sombra del círculo también en Android.
+    zIndex: 10,
+    elevation: 12,
+  },
   menuCount: {
     minWidth: 22,
     height: 22,
     borderRadius: 11,
     paddingHorizontal: 6,
-    backgroundColor: softUI.accent,
+    backgroundColor: palette.rojo,
     alignItems: 'center',
     justifyContent: 'center',
   },
   menuCountText: {
     fontFamily: fonts.bodyBold,
     fontSize: 12,
-    color: softUI.bgMain,
+    color: softUI.textPrimary,
   },
 });

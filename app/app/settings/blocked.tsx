@@ -2,11 +2,12 @@
  * Lista de usuarios bloqueados con opción de desbloquear.
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, FlatList, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { Avatar, Body, Button, Centered, ErrorBanner, Screen, Title } from '@/components/ui';
 import { spacing, useTheme } from '@/theme';
 import { errorMessage, useBlockedUsers, useUnblockUser } from '@/features/community/hooks';
+import { ListSkeleton } from '@/components/Skeletons';
 
 export default function BlockedUsersScreen() {
   const t = useTheme();
@@ -20,10 +21,7 @@ export default function BlockedUsersScreen() {
       <Stack.Screen options={{ title: 'Usuarios bloqueados' }} />
       {error ? <ErrorBanner message={error} /> : null}
       {blocked.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando…</Body>
-        </Centered>
+        <ListSkeleton rows={5} />
       ) : blocked.isError ? (
         <ErrorBanner
           message={`No pudimos cargar la lista: ${errorMessage(blocked.error)}`}

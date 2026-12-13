@@ -30,3 +30,6 @@ android/
 
 # Skill screenshots
 .claude/skills/run-pa-app/screenshot-*.png
+# Bots de prueba (scripts/test-bot.mjs)
+.env.bot
+scripts/.test-bot.json

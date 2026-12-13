@@ -27,7 +27,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -36,7 +36,8 @@ import { es } from 'date-fns/locale';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { showToast } from '@/components/Toast';
-import { useCreateEvent } from '@/features/events/hooks';
+import { useCreateEvent, useEvent, useUpdateEvent } from '@/features/events/hooks';
+import { useMediaUrl } from '@/lib/media';
 import { uploadPublicImage } from '@/features/social/hooks';
 import { ARGENTINA_PROVINCES } from '@/lib/itRoles';
 import { useSession } from '@/stores/session';
@@ -105,6 +106,12 @@ export default function NewEventScreen() {
   const insets = useSafeAreaInsets();
   const profile = useSession((s) => s.profile);
   const createEvent = useCreateEvent();
+  const updateEvent = useUpdateEvent();
+  // Con ?id= edita ese evento (solo su creador).
+  const { id: editId } = useLocalSearchParams<{ id?: string }>();
+  const isEdit = !!editId;
+  const editing = useEvent(editId);
+  const saving = createEvent.isPending || updateEvent.isPending;
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -128,6 +135,33 @@ export default function NewEventScreen() {
   const [uploadingCover, setUploadingCover] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [triedSubmit, setTriedSubmit] = useState(false);
+  const savedCover = useMediaUrl(coverUri ? null : coverKey);
+  const coverPreview = coverUri ?? savedCover.url ?? null;
+
+  // Edición: cargar los datos del evento una sola vez.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    const e = editing.data;
+    if (!e || prefilled.current) return;
+    prefilled.current = true;
+    const s = new Date(e.starts_at);
+    setTitle(e.title);
+    setDescription(e.description ?? '');
+    const idx = days.findIndex((d) => d.getTime() === startOfDay(s).getTime());
+    if (idx >= 0) setDayIdx(idx);
+    const mins = s.getHours() * 60 + s.getMinutes();
+    setStartMin(TIMES.reduce((best, m) => (Math.abs(m - mins) < Math.abs(best - mins) ? m : best), TIMES[0]!));
+    if (e.ends_at) {
+      const dur = Math.round((new Date(e.ends_at).getTime() - s.getTime()) / 60_000);
+      setDuration(DURATIONS.reduce((best, d) => (Math.abs(d.minutes - dur) < Math.abs(best - dur) ? d.minutes : best), 120));
+    }
+    setIsOnline(e.is_online);
+    if (e.province) setProvince(e.province);
+    setLocation(e.location ?? '');
+    setLink(e.link ?? '');
+    setCoverKey(e.cover_key ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing.data]);
 
   const day = days[dayIdx]!;
   const isToday = dayIdx === 0;
@@ -195,8 +229,7 @@ export default function NewEventScreen() {
     setTriedSubmit(true);
     setSubmitError(null);
     if (!valid) return;
-    createEvent.mutate(
-      {
+    const input = {
         title: title.trim(),
         description: description.trim() || undefined,
         starts_at: startsAt.toISOString(),
@@ -206,15 +239,16 @@ export default function NewEventScreen() {
         location: !isOnline && location.trim() ? location.trim() : undefined,
         link: isOnline && link.trim() ? link.trim() : undefined,
         cover_key: coverKey ?? null,
+    };
+    const opts = {
+      onSuccess: () => {
+        showToast({ title: isEdit ? 'Evento actualizado' : 'Evento publicado', subtitle: title.trim(), icon: 'calendar' as const });
+        router.back();
       },
-      {
-        onSuccess: () => {
-          showToast({ title: 'Evento publicado', subtitle: title.trim(), icon: 'calendar' });
-          router.back();
-        },
-        onError: (err) => setSubmitError(err.message),
-      }
-    );
+      onError: (err: Error) => setSubmitError(err.message),
+    };
+    if (isEdit && editId) updateEvent.mutate({ id: editId, ...input }, opts);
+    else createEvent.mutate(input, opts);
   };
 
   const summary = `${capitalize(format(startsAt, "EEEE d 'de' MMMM", { locale: es }))} · ${hhmm(startMin)}–${format(endsAt, 'HH:mm')}`;
@@ -228,7 +262,7 @@ export default function NewEventScreen() {
         <Pressable accessibilityRole="button" accessibilityLabel="Cancelar" onPress={() => router.back()} style={styles.round}>
           <Ionicons name="close" size={22} color={softUI.textPrimary} />
         </Pressable>
-        <Text style={styles.topTitle}>Nuevo evento</Text>
+        <Text style={styles.topTitle}>{isEdit ? 'Editar evento' : 'Nuevo evento'}</Text>
         <View style={{ width: 44 }} />
       </View>
 
@@ -243,12 +277,12 @@ export default function NewEventScreen() {
           <View style={styles.card}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={coverUri ? 'Cambiar portada' : 'Agregar portada'}
+              accessibilityLabel={coverPreview ? 'Cambiar portada' : 'Agregar portada'}
               onPress={() => void pickCover()}
               style={styles.cover}
             >
-              {coverUri ? (
-                <Image source={{ uri: coverUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+              {coverPreview ? (
+                <Image source={{ uri: coverPreview }} style={StyleSheet.absoluteFill} contentFit="cover" />
               ) : null}
               <View style={styles.coverPill}>
                 {uploadingCover ? (
@@ -257,7 +291,7 @@ export default function NewEventScreen() {
                   <Ionicons name="image-outline" size={16} color={softUI.textPrimary} />
                 )}
                 <Text style={styles.coverPillText}>
-                  {uploadingCover ? 'Subiendo…' : coverUri ? 'Cambiar portada' : 'Agregar portada'}
+                  {uploadingCover ? 'Subiendo…' : coverPreview ? 'Cambiar portada' : 'Agregar portada'}
                 </Text>
               </View>
             </Pressable>
@@ -430,15 +464,16 @@ export default function NewEventScreen() {
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing(3)) }]}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Publicar evento"
-            accessibilityState={{ disabled: !valid }}
+            accessibilityLabel={isEdit ? 'Guardar cambios' : 'Publicar evento'}
+            accessibilityState={{ disabled: !valid || saving }}
+            disabled={saving}
             onPress={submit}
             style={[styles.cta, { opacity: valid ? 1 : 0.45 }]}
           >
-            {createEvent.isPending ? (
+            {saving ? (
               <ActivityIndicator color={softUI.bgMain} />
             ) : (
-              <Text style={styles.ctaText}>Publicar evento</Text>
+              <Text style={styles.ctaText}>{isEdit ? 'Guardar cambios' : 'Publicar evento'}</Text>
             )}
           </Pressable>
         </View>

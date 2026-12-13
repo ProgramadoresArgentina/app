@@ -6,7 +6,14 @@
  * "Guardar".
  */
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -36,6 +43,8 @@ import {
   shareEvent,
   type EventSaver,
 } from '@/features/events/hooks';
+import { ExpandFromOrigin, useCloseExpanded } from '@/components/ExpandFromOrigin';
+import { usePublicProfile } from '@/features/community/hooks';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 type Tab = 'info' | 'saved';
@@ -125,7 +134,16 @@ function InfoRow({
 }
 
 export default function EventDetailScreen() {
+  return (
+    <ExpandFromOrigin bg={softUI.bgMain} fallbackHref="/events">
+      <EventDetailContent />
+    </ExpandFromOrigin>
+  );
+}
+
+function EventDetailContent() {
   const router = useRouter();
+  const close = useCloseExpanded();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const userId = useSession((s) => s.session?.user.id);
@@ -140,7 +158,37 @@ export default function EventDetailScreen() {
   const [coverLoaded, setCoverLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>('info');
 
+  // Portada que se pliega con el scroll (como las burbujas de Chats).
+  const heroFull = HERO_H + insets.top;
+  // Plegada: botones de arriba + chips (fecha y "empieza en").
+  const heroMin = insets.top + spacing(2) + 44 + spacing(3) + 36 + spacing(4);
+  const collapse = heroFull - heroMin;
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((ev) => {
+    scrollY.value = ev.contentOffset.y;
+  });
+  const heroStyle = useAnimatedStyle(() => {
+    const y = scrollY.value;
+    // Arriba de todo y tirando: se estira. Bajando: se achica hasta heroMin.
+    return { height: y < 0 ? heroFull - y : heroFull - Math.min(y, collapse) };
+  });
+  const imageStyle = useAnimatedStyle(() => {
+    const y = scrollY.value;
+    // La imagen mide siempre heroFull (no se achica con el contenedor): así
+    // al plegarse sigue tapando todo el alto visible y no queda fondo negro.
+    return {
+      transform:
+        y < 0
+          ? [{ translateY: -y / 2 }, { scale: 1 + -y / heroFull }]
+          : [{ translateY: -Math.min(y, collapse) * 0.35 }],
+    };
+  });
+  const dimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [0, collapse], [0, 0.25], Extrapolation.CLAMP),
+  }));
+
   const e = event.data;
+  const creator = usePublicProfile(e?.created_by ?? undefined);
   const isSaved = (rsvpsQuery.data ?? []).some((r) => r.event_id === id && r.notify);
   const isOwner = !!e && e.created_by === userId;
 
@@ -162,18 +210,25 @@ export default function EventDetailScreen() {
       {
         text: 'Eliminar',
         style: 'destructive',
-        onPress: () => deleteEvent.mutate(e.id, { onSuccess: () => router.back() }),
+        onPress: () => deleteEvent.mutate(e.id, { onSuccess: close }),
       },
     ]);
   };
 
   const topBar = (
     <View style={[styles.topBar, { top: insets.top + spacing(2) }]}>
-      <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={() => router.back()} />
+      <GlassButton icon="chevron-back" accessibilityLabel="Volver" onPress={close} />
       <View style={{ flex: 1 }} />
       {e ? (
         <View style={{ flexDirection: 'row', gap: spacing(2) }}>
           <GlassButton icon="share-outline" accessibilityLabel="Compartir evento" onPress={() => void shareEvent(e)} />
+          {isOwner ? (
+            <GlassButton
+              icon="create-outline"
+              accessibilityLabel="Editar evento"
+              onPress={() => router.push({ pathname: '/events/new', params: { id: e.id } })}
+            />
+          ) : null}
           {isOwner ? <GlassButton icon="trash-outline" accessibilityLabel="Eliminar evento" onPress={confirmDelete} /> : null}
         </View>
       ) : null}
@@ -213,39 +268,13 @@ export default function EventDetailScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: softUI.bgMain }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 110 }} showsVerticalScrollIndicator={false}>
-        {/* Portada a sangre */}
-        <View style={[styles.hero, { height: HERO_H + insets.top }]}>
-          {e.cover_key ? (
-            <>
-              {!coverLoaded ? <Skeleton style={StyleSheet.absoluteFill} /> : null}
-              {cover.url ? (
-                <Image
-                  source={{ uri: cover.url }}
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  cachePolicy="memory-disk"
-                  transition={150}
-                  onLoad={() => setCoverLoaded(true)}
-                />
-              ) : null}
-            </>
-          ) : (
-            <Image source={DEFAULT_EVENT_COVER} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" />
-          )}
-          {/* Sombra arriba para que se lean los botones */}
-          <LinearGradient colors={[`${softUI.bgMain}99`, `${softUI.bgMain}00`]} style={[styles.heroShade, { height: insets.top + 90 }]} />
-
-          <View style={styles.heroChips}>
-            <Countdown startsAt={e.starts_at} endsAt={e.ends_at} />
-            <View style={[styles.dateChip, { backgroundColor: color }]}>
-              <Ionicons name="calendar" size={13} color={softUI.bgMain} />
-              <Text style={styles.dateChipText}>
-                {format(starts, 'EEE d MMM', { locale: es }).replace(/\./g, '').toUpperCase()}
-              </Text>
-            </View>
-          </View>
-        </View>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{ paddingTop: heroFull, paddingBottom: insets.bottom + 110 }}
+        scrollIndicatorInsets={{ top: heroMin }}
+        showsVerticalScrollIndicator={false}
+      >
 
         <View style={styles.body}>
           {/* Título + lugar / horario */}
@@ -262,6 +291,26 @@ export default function EventDetailScreen() {
               </View>
             </View>
           </View>
+
+          {/* Quién lo organiza (tocá para ver su perfil) */}
+          {creator.data ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Organiza ${creator.data.display_name}. Ver perfil`}
+              onPress={() => router.push(`/user/${creator.data!.id}`)}
+              style={({ pressed }) => [styles.organizer, { opacity: pressed ? 0.75 : 1 }]}
+            >
+              <KeyAvatar name={creator.data.display_name} avatarKey={creator.data.avatar_key} size={40} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.organizerLabel}>{isOwner ? 'Lo organizás vos' : 'Organiza'}</Text>
+                <Text style={styles.organizerName} numberOfLines={1}>
+                  {creator.data.display_name}
+                  <Text style={styles.organizerUser}>  @{creator.data.username}</Text>
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={softUI.textSecondary} />
+            </Pressable>
+          ) : null}
 
           {/* Fila social: solo si alguien lo guardó */}
           {social ? (
@@ -393,7 +442,45 @@ export default function EventDetailScreen() {
             </View>
           )}
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
+
+      {/* Portada a sangre: se pliega al bajar (queda la fecha y el "empieza en")
+          y se estira si tirás hacia abajo estando arriba. */}
+      <Animated.View style={[styles.hero, styles.heroFloat, heroStyle]}>
+        <Animated.View style={[{ position: 'absolute', top: 0, left: 0, right: 0, height: heroFull }, imageStyle]}>
+          {e.cover_key ? (
+            <>
+              {!coverLoaded ? <Skeleton style={StyleSheet.absoluteFill} /> : null}
+              {cover.url ? (
+                <Image
+                  source={{ uri: cover.url }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
+                  onLoad={() => setCoverLoaded(true)}
+                />
+              ) : null}
+            </>
+          ) : (
+            <Image source={DEFAULT_EVENT_COVER} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" />
+          )}
+        </Animated.View>
+        {/* Se oscurece al plegarse para que se lean los chips */}
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: softUI.bgMain }, dimStyle]} />
+        {/* Sombra arriba para que se lean los botones */}
+        <LinearGradient colors={[`${softUI.bgMain}99`, `${softUI.bgMain}00`]} style={[styles.heroShade, { height: insets.top + 90 }]} />
+
+        <View style={styles.heroChips}>
+          <View style={[styles.dateChip, { backgroundColor: color }]}>
+            <Ionicons name="calendar" size={13} color={softUI.bgMain} />
+            <Text style={styles.dateChipText}>
+              {format(starts, 'EEE d MMM', { locale: es }).replace(/\./g, '').toUpperCase()}
+            </Text>
+          </View>
+          <Countdown startsAt={e.starts_at} endsAt={e.ends_at} />
+        </View>
+      </Animated.View>
 
       {topBar}
 
@@ -441,6 +528,12 @@ const styles = StyleSheet.create({
     right: spacing(4),
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  heroFloat: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   hero: {
     borderBottomLeftRadius: 32,
@@ -737,6 +830,30 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: fonts.body,
     fontSize: 12,
+    color: softUI.textSecondary,
+  },
+  organizer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing(3),
+    padding: spacing(3),
+    borderRadius: 18,
+    backgroundColor: softUI.bgCard,
+  },
+  organizerLabel: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: softUI.textSecondary,
+  },
+  organizerName: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15.5,
+    color: softUI.textPrimary,
+    marginTop: 1,
+  },
+  organizerUser: {
+    fontFamily: fonts.body,
+    fontSize: 13.5,
     color: softUI.textSecondary,
   },
 });

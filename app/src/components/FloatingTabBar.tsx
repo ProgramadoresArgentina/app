@@ -11,7 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { BottomTabBarProps } from 'expo-router/tabs';
 
-import { fonts, palette, softUI, spacing } from '@/theme';
+import { palette, softUI, spacing } from '@/theme';
 
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -145,11 +145,6 @@ export function TabBarCircleButton({
       {children ?? (icon ? <Ionicons name={icon} size={30} color={softUI.textPrimary} /> : null)}
     </Pressable>
   );
-}
-
-/** Punto de notificación para `TabItemConfig.badge`. */
-export function TabDot({ color }: { color: string }) {
-  return <View style={[styles.dot, { backgroundColor: color }]} />;
 }
 
 const raised = {

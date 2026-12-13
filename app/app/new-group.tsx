@@ -18,6 +18,7 @@ import { useCommunityUsers, type CommunityUser } from '@/features/community/useC
 import { queryKeys } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { useSession } from '@/stores/session';
 
 function SectionLabel({ children }: { children: string }) {
   const t = useTheme();
@@ -38,6 +39,7 @@ function SectionLabel({ children }: { children: string }) {
 
 export default function NewGroup() {
   const t = useTheme();
+  const isSubscriber = useSession((s) => s.profile?.is_subscriber ?? false);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
@@ -152,6 +154,12 @@ export default function NewGroup() {
     <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <Stack.Screen options={{ headerShown: false }} />
       <PageHeader title="Nuevo grupo" onBack={() => router.back()} />
+      {!isSubscriber ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(2), marginHorizontal: spacing(4), marginBottom: spacing(3), padding: spacing(3.5), borderRadius: 16, backgroundColor: softUI.bgCard }}>
+          <Ionicons name="lock-closed" size={16} color={softUI.textSecondary} />
+          <Body muted style={{ flex: 1, fontSize: 13.5 }}>Crear grupos es para suscriptores.</Body>
+        </View>
+      ) : null}
 
       <FlatList
         data={users}
@@ -215,7 +223,7 @@ export default function NewGroup() {
           accessibilityRole="button"
           accessibilityLabel="Crear grupo"
           onPress={() => void create()}
-          disabled={creating}
+          disabled={creating || !isSubscriber}
           style={({ pressed }) => ({
             backgroundColor: softUI.accent,
             borderRadius: 12,

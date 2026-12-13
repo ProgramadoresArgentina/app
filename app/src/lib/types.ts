@@ -29,6 +29,10 @@ export interface Profile {
   job_skill_ids: number[];
   last_seen_at: string | null;
   created_at: string;
+  /** Suscriptor (crear grupos). Solo lo cambia el sistema. */
+  is_subscriber?: boolean;
+  /** Cuándo completó (o salteó) la bienvenida; null = mostrarla. */
+  onboarded_at?: string | null;
 }
 
 export interface Conversation {

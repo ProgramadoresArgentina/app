@@ -57,13 +57,6 @@ export function extractLink(text: string | null | undefined): string | null {
   return first ? normalize(first.raw) : null;
 }
 
-/** Texto sin el link (si el post es solo el link, queda vacío). */
-export function stripLink(text: string, url: string): string {
-  const first = linkMatches(text)[0];
-  if (!first || normalize(first.raw) !== url) return text;
-  return (text.slice(0, first.index) + text.slice(first.index + first.raw.length)).trim();
-}
-
 function domainOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');

@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { useQuery } from '@tanstack/react-query';
 import { Body } from '@/components/ui';
 import { invokeFunction } from '@/lib/supabase';
-import { fonts, softUI, spacing, useTheme } from '@/theme';
+import { fonts, softUI, spacing } from '@/theme';
 
 interface PreviewData {
   title: string | null;
@@ -23,7 +23,6 @@ export function extractUrls(text: string): string[] {
 }
 
 export function LinkPreview({ url, style }: { url: string; style?: object }) {
-  const t = useTheme();
 
   const { data } = useQuery({
     queryKey: ['link_preview', url],

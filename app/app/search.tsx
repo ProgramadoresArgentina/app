@@ -2,7 +2,7 @@
  * Búsqueda global: mensajes, personas, grupos/espacios y empleos.
  */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -19,6 +19,7 @@ import {
   useMyMemberships,
 } from '@/features/community/hooks';
 import type { Conversation, Job, Profile, SearchMessageResult } from '@/lib/types';
+import { ListSkeleton } from '@/components/Skeletons';
 
 function useDebounced(value: string, delay = 300): string {
   const [debounced, setDebounced] = useState(value);
@@ -92,8 +93,7 @@ function SectionState({
   emptyText: string;
   onRetry: () => void;
 }) {
-  const t = useTheme();
-  if (isLoading) return <ActivityIndicator color={t.colors.primary} style={{ marginVertical: spacing(2) }} />;
+  if (isLoading) return <ListSkeleton rows={4} avatar={40} />;
   if (error) return <ErrorBanner message={errorMessage(error)} onRetry={onRetry} />;
   if (empty)
     return (

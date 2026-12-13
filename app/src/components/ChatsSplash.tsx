@@ -134,7 +134,7 @@ export function ChatsSplash({ visible }: Props) {
       pointerEvents={visible ? 'auto' : 'none'}
     >
       <View style={{ paddingTop: insets.top + spacing(10), gap: spacing(1), alignItems: 'center' }}>
-        <FloatingCard rotate={6} offsetX={30} delay={0} title="Nuevo post" subtitle="de alguien que seguís" trailing="ahora" />
+        <FloatingCard rotate={6} offsetX={30} delay={0} title="Nueva publicación" subtitle="de alguien que seguís" trailing="ahora" />
         <FloatingCard rotate={-4} offsetX={-14} delay={300} selected title="General" subtitle="12 mensajes nuevos" trailing="12" />
         <FloatingCard rotate={-11} offsetX={24} delay={600} title="Meetup del viernes" subtitle="Eventos · 19 h" />
       </View>

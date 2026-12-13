@@ -5,7 +5,6 @@
  */
 import NetInfo from '@react-native-community/netinfo';
 import type { InfiniteData } from '@tanstack/react-query';
-import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 

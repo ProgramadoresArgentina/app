@@ -6,7 +6,7 @@
  * que se funde con el fondo, con botones "glass" arriba; avatar cuadrado
  * redondeado con borde que pisa la portada; nombre y @usuario a la izquierda
  * y acciones a la derecha (círculo + pill); stats en línea; bio; pestañas
- * Posts / Fotos / Actividad / Info. `children` va al final de Info.
+ * Publicaciones / Archivos / Actividad / Info. `children` va al final de Info.
  *
  * Se renderiza full-bleed: la pantalla NO debe darle padding horizontal ni
  * superior (la portada maneja el safe area).
@@ -16,6 +16,7 @@ import { Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from 
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -24,11 +25,12 @@ import { es } from 'date-fns/locale';
 import { Avatar } from '@/components/ui';
 import { ActivityHeatmap, activityRangeDays } from '@/components/ActivityHeatmap';
 import { useChatActivity } from '@/features/community/useChatActivity';
-import { useMyLikes, useProfileCounts, useUserWallPosts, type WallPost } from '@/features/social/hooks';
-import { FeedItem } from '@/features/social/components/WallFeed';
+import { useCommentActivity, useMyLikes, useProfileCounts, useUserWallPosts } from '@/features/social/hooks';
+import { CommentFeedItem, FeedItem, mergeTimeline } from '@/features/social/components/WallFeed';
 import { useMediaUrl } from '@/lib/media';
 import { avatarGradient, fonts, palette, softUI, spacing } from '@/theme';
 import type { Profile } from '@/lib/types';
+import { ProfileFiles } from '@/features/community/components/ProfileFiles';
 
 type ProfileLike = Pick<
   Profile,
@@ -129,78 +131,19 @@ export function ProfileActionButton({
   );
 }
 
-/** Botón circular de acción (ej. mensaje, editar), junto a la pill principal. */
-export function ProfileIconButton({
-  icon,
-  accessibilityLabel,
-  onPress,
-  disabled,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  accessibilityLabel: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [styles.iconBtn, { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}
-    >
-      <Ionicons name={icon} size={18} color={softUI.textPrimary} />
-    </Pressable>
-  );
-}
-
-
-function PhotoTile({ post, size }: { post: WallPost; size: number }) {
-  const router = useRouter();
-  const { url } = useMediaUrl(post.image_key);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Ver post con foto"
-      onPress={() => router.push({ pathname: '/wall/[id]', params: { id: post.id } })}
-      style={[styles.photo, { width: size, height: size }]}
-    >
-      {url ? <Image source={{ uri: url }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" /> : null}
-    </Pressable>
-  );
-}
-
 function Empty({ text }: { text: string }) {
   return <Text style={styles.empty}>{text}</Text>;
 }
 
-type Tab = 'posts' | 'fotos' | 'actividad' | 'info';
+type Tab = 'posts' | 'archivos' | 'actividad' | 'info';
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'posts', label: 'Posts' },
-  { key: 'fotos', label: 'Fotos' },
+  { key: 'posts', label: 'Publicaciones' },
+  { key: 'archivos', label: 'Archivos' },
   { key: 'actividad', label: 'Actividad' },
   { key: 'info', label: 'Info' },
 ];
 
 /** Link de portfolio: se muestra limpio (sin protocolo) y abre el browser. */
-function WebsiteLink({ website }: { website: string }) {
-  const display = website.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-  const url = /^https?:\/\//i.test(website) ? website : `https://${website}`;
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={`Abrir ${display} en el navegador`}
-      onPress={() => void Linking.openURL(url)}
-      style={({ pressed }) => [styles.linkPill, { opacity: pressed ? 0.6 : 1 }]}
-    >
-      <Ionicons name="link-outline" size={14} color={softUI.textPrimary} />
-      <Text style={styles.linkText} numberOfLines={1}>
-        {display}
-      </Text>
-    </Pressable>
-  );
-}
-
 export function ProfileView({
   profile,
   avatarUrl,
@@ -210,6 +153,7 @@ export function ProfileView({
   actions,
   postsHeader,
   children,
+  scrollY: scrollYProp,
 }: {
   profile: ProfileLike;
   avatarUrl: string | null;
@@ -225,8 +169,11 @@ export function ProfileView({
   postsHeader?: React.ReactNode;
   /** Secciones extra al final de la pestaña Info. */
   children?: React.ReactNode;
+  /** Scroll del contenedor (Animated.ScrollView): portada con parallax y barra fija al plegarse. */
+  scrollY?: SharedValue<number>;
 }) {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { width } = useWindowDimensions();
   const showActivity = profile.show_presence !== false;
   const [tab, setTab] = useState<Tab>('posts');
@@ -234,9 +181,11 @@ export function ProfileView({
   const cover = useMediaUrl(profile.cover_key);
   const counts = useProfileCounts(profile.id);
   const posts = useUserWallPosts(profile.id);
+  const myComments = useCommentActivity({ userId: profile.id });
+  // Línea de tiempo: sus publicaciones + sus comentarios (con lo que responden).
+  const timeline = useMemo(() => mergeTimeline(posts.data ?? [], myComments.data, false), [posts.data, myComments.data]);
   const myLikes = useMyLikes();
   const liked = useMemo(() => new Set(myLikes.data ?? []), [myLikes.data]);
-  const photos = useMemo(() => (posts.data ?? []).filter((p) => p.image_key), [posts.data]);
 
   // Mismo rango que el heatmap → misma query (react-query la comparte).
   const rangeDays = useMemo(() => activityRangeDays(), []);
@@ -250,40 +199,65 @@ export function ProfileView({
   const c = counts.data;
   const { level, progress } = levelFrom(messages + (c?.posts ?? 0) * 10 + (c?.followers ?? 0) * 5);
 
-  const chips: string[] = [];
-  if (profile.tech_stack?.[0]) chips.push(profile.tech_stack[0]);
-  if (profile.province) chips.push(profile.province);
-  if (profile.is_global_admin) chips.push('Admin');
+  // Badges con ícono: rol (maletín), provincia (pin), admin (escudo).
+  // El link del perfil va como badge más, al lado de la provincia (tocable).
+  const chips: { label: string; icon: React.ComponentProps<typeof Ionicons>['name']; url?: string }[] = [];
+  if (profile.tech_stack?.[0]) chips.push({ label: profile.tech_stack[0], icon: 'briefcase-outline' });
+  if (profile.province) chips.push({ label: profile.province, icon: 'location-outline' });
+  if (profile.website) {
+    const w = profile.website.trim();
+    chips.push({
+      label: w.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, ''),
+      icon: 'link-outline',
+      url: /^https?:\/\//i.test(w) ? w : `https://${w}`,
+    });
+  }
+  if (profile.is_global_admin) chips.push({ label: 'Admin', icon: 'shield-checkmark-outline' });
 
   // Sin portada propia: la portada por defecto de la app (no la foto desenfocada).
   const heroBg = cover.url;
   const pad = softUI.screenPadding;
   const photoSize = (width - pad * 2 - spacing(1) * 2) / 3;
+  const coverSource = heroBg ? { uri: heroBg } : DEFAULT_COVER;
+
+  // ── Parallax de portada + barra fija ──────────────────────────────
+  const fallbackY = useSharedValue(0);
+  const scrollY = scrollYProp ?? fallbackY;
+  const coverFull = insets.top + COVER_H;
+  const barH = insets.top + spacing(2) + 42 + spacing(2);
+  const collapseAt = coverFull - barH;
+  const coverImgStyle = useAnimatedStyle(() => {
+    const y = scrollY.value;
+    return {
+      transform:
+        y < 0
+          ? [{ translateY: y / 2 }, { scale: (coverFull - y) / coverFull }] // tirando: se estira
+          : [{ translateY: Math.min(y, coverFull) * 0.5 }], // bajando: va más lento que el contenido
+    };
+  });
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(0, scrollY.value) }] }));
+  const barBgStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [collapseAt - 60, collapseAt], [0, 1], Extrapolation.CLAMP),
+  }));
+  const barTitleStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [collapseAt, collapseAt + 50], [0, 1], Extrapolation.CLAMP),
+    transform: [{ scale: interpolate(scrollY.value, [collapseAt, collapseAt + 50], [0.85, 1], Extrapolation.CLAMP) }],
+  }));
 
   return (
     <View>
-      {/* ── Portada ──────────────────────────────────────────── */}
-      <View style={{ height: insets.top + COVER_H }}>
-        {heroBg ? (
-          <Image
-            source={{ uri: heroBg }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            blurRadius={cover.url ? 0 : 40}
-            cachePolicy="memory-disk"
-          />
-        ) : (
-          <Image source={DEFAULT_COVER} style={StyleSheet.absoluteFill} contentFit="cover" />
-        )}
-        <LinearGradient
-          colors={[`${softUI.bgMain}59`, `${softUI.bgMain}00`, `${softUI.bgMain}B3`, softUI.bgMain]}
-          locations={[0, 0.35, 0.8, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-        <View style={[styles.topBar, { top: insets.top + spacing(2) }]}>
-          <View style={styles.topSide}>{topLeft}</View>
-          <View style={{ flex: 1 }} />
-          <View style={[styles.topSide, { justifyContent: 'flex-end' }]}>{topRight}</View>
+      {/* ── Portada (parallax) ───────────────────────────────── */}
+      <View style={{ height: coverFull }}>
+        {/* Recorte solo abajo: arriba puede crecer al estirar (tirando hacia abajo). */}
+        <View style={{ position: 'absolute', top: -1000, left: 0, right: 0, bottom: 0, overflow: 'hidden' }} pointerEvents="none">
+          <Animated.View style={[{ position: 'absolute', top: 1000, left: 0, right: 0, height: coverFull }, coverImgStyle]}>
+            <Image source={coverSource} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+            <LinearGradient
+              colors={[`${softUI.bgMain}59`, `${softUI.bgMain}00`, `${softUI.bgMain}B3`, softUI.bgMain]}
+              locations={[0, 0.35, 0.8, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+          </Animated.View>
         </View>
       </View>
 
@@ -302,12 +276,27 @@ export function ProfileView({
         </View>
 
         <View style={styles.statsRow}>
-          <Text style={styles.statText}>
-            <Text style={styles.statValue}>{c ? compact(c.following) : '–'}</Text> Siguiendo
-          </Text>
-          <Text style={styles.statText}>
-            <Text style={styles.statValue}>{c ? compact(c.followers) : '–'}</Text> Seguidores
-          </Text>
+          {/* Tocá para ver la lista */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${c?.following ?? 0} siguiendo. Ver lista`}
+            onPress={() => router.push({ pathname: '/user/[id]/follows', params: { id: profile.id, tab: 'following' } })}
+            hitSlop={6}
+          >
+            <Text style={styles.statText}>
+              <Text style={styles.statValue}>{c ? compact(c.following) : '–'}</Text> Siguiendo
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${c?.followers ?? 0} seguidores. Ver lista`}
+            onPress={() => router.push({ pathname: '/user/[id]/follows', params: { id: profile.id, tab: 'followers' } })}
+            hitSlop={6}
+          >
+            <Text style={styles.statText}>
+              <Text style={styles.statValue}>{c ? compact(c.followers) : '–'}</Text> Seguidores
+            </Text>
+          </Pressable>
           <Text style={styles.statText}>
             <Text style={styles.statValue}>{c ? compact(c.posts) : '–'}</Text> Posts
           </Text>
@@ -317,11 +306,27 @@ export function ProfileView({
 
         {chips.length ? (
           <View style={styles.chips}>
-            {chips.map((label) => (
-              <View key={label} style={styles.chip}>
-                <Text style={styles.chipText} numberOfLines={1}>{label}</Text>
-              </View>
-            ))}
+            {chips.map((ch) =>
+              ch.url ? (
+                <Pressable
+                  key={ch.label}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Abrir ${ch.label} en el navegador`}
+                  onPress={() => void Linking.openURL(ch.url!)}
+                  style={({ pressed }) => [styles.chip, { opacity: pressed ? 0.6 : 1, maxWidth: '100%' }]}
+                >
+                  <Ionicons name={ch.icon} size={13} color={softUI.textPrimary} />
+                  <Text style={[styles.chipText, { color: softUI.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+                    {ch.label}
+                  </Text>
+                </Pressable>
+              ) : (
+                <View key={ch.label} style={styles.chip}>
+                  <Ionicons name={ch.icon} size={13} color={softUI.textSecondary} />
+                  <Text style={styles.chipText} numberOfLines={1}>{ch.label}</Text>
+                </View>
+              )
+            )}
           </View>
         ) : null}
       </View>
@@ -346,32 +351,27 @@ export function ProfileView({
       </View>
 
       <View style={{ paddingHorizontal: pad, paddingTop: spacing(4), gap: spacing(5) }}>
-        {tab === 'posts' && postsHeader ? postsHeader : null}
+        {/* Mismo ancho que las publicaciones (margen 16, no el padding 20 del perfil). */}
+        {tab === 'posts' && postsHeader ? (
+          <View style={{ marginHorizontal: spacing(4) - pad, gap: spacing(3) }}>{postsHeader}</View>
+        ) : null}
         {tab === 'posts' ? (
-          posts.isLoading ? null : (posts.data ?? []).length ? (
+          posts.isLoading ? null : timeline.length ? (
             <View style={{ marginHorizontal: -pad }}>
-              {(posts.data ?? []).map((p) => (
-                <View key={p.id}>
-                  <FeedItem post={p} liked={liked.has(p.id)} />
-                </View>
-              ))}
+              {timeline.map((e, i) =>
+                e.kind === 'post' ? (
+                  <FeedItem key={e.post.id} post={e.post} liked={liked.has(e.post.id)} last={i === timeline.length - 1} />
+                ) : (
+                  <CommentFeedItem key={`c-${e.comment.id}`} item={e.comment} last={i === timeline.length - 1} />
+                )
+              )}
             </View>
           ) : (
             <Empty text="Todavía no publicó nada." />
           )
         ) : null}
 
-        {tab === 'fotos' ? (
-          photos.length ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing(1) }}>
-              {photos.map((p) => (
-                <PhotoTile key={p.id} post={p} size={photoSize} />
-              ))}
-            </View>
-          ) : (
-            <Empty text="Sin fotos todavía." />
-          )
-        ) : null}
+        {tab === 'archivos' ? <ProfileFiles userId={profile.id} posts={posts.data ?? []} size={photoSize} /> : null}
 
         {tab === 'actividad' ? (
           <View style={styles.card}>
@@ -402,7 +402,6 @@ export function ProfileView({
 
         {tab === 'info' ? (
           <>
-            {profile.website ? <WebsiteLink website={profile.website} /> : null}
             <View style={{ gap: 4 }}>
               {profile.show_presence && profile.last_seen_at ? (
                 <Text style={styles.meta}>
@@ -419,11 +418,43 @@ export function ProfileView({
           </>
         ) : null}
       </View>
+
+      {/* ── Barra fija: botones siempre; al plegarse, la portada (no negro) + nombre ── */}
+      <Animated.View style={[styles.stickyBar, { height: barH }, barStyle]} pointerEvents="box-none">
+        <Animated.View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }, barBgStyle]} pointerEvents="none">
+          {/* Mismo encuadre que tenía la portada en el punto de pliegue */}
+          <Image
+            source={coverSource}
+            style={{ position: 'absolute', left: 0, right: 0, top: -collapseAt * 0.5, height: coverFull }}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+          />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: `${softUI.bgMain}59` }]} />
+        </Animated.View>
+        <View style={[styles.topBar, { top: insets.top + spacing(2) }]} pointerEvents="box-none">
+          <View style={styles.topSide}>
+            {topLeft}
+            {/* Al plegarse aparece el avatar, a la derecha del @usuario */}
+            <Animated.View style={barTitleStyle}>
+              <Avatar name={profile.display_name} uri={avatarUrl} size={34} radius={11} />
+            </Animated.View>
+          </View>
+          <View style={{ flex: 1 }} />
+          <View style={[styles.topSide, { justifyContent: 'flex-end' }]}>{topRight}</View>
+        </View>
+      </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  stickyBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 5,
+  },
   topBar: {
     position: 'absolute',
     left: spacing(4),
@@ -529,6 +560,9 @@ const styles = StyleSheet.create({
     marginTop: spacing(3),
   },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: softUI.bgCard,
     borderRadius: softUI.radiusPill,
     paddingHorizontal: spacing(3),
@@ -547,7 +581,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing(2),
   },
   tab: {
-    flex: 1,
+    // Ancho según el texto ("Publicaciones" es largo) y el sobrante repartido.
+    flexGrow: 1,
+    flexShrink: 0,
+    paddingHorizontal: spacing(2),
     alignItems: 'center',
     paddingTop: spacing(2),
   },
@@ -605,22 +642,6 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 5,
     backgroundColor: palette.verde,
-  },
-  linkPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    backgroundColor: softUI.bgCardHover,
-    borderRadius: softUI.radiusPill,
-    paddingHorizontal: spacing(3),
-    paddingVertical: spacing(1.5),
-    maxWidth: '100%',
-  },
-  linkText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13.5,
-    color: softUI.textPrimary,
   },
   meta: {
     fontFamily: fonts.body,

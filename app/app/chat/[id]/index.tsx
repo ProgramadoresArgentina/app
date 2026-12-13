@@ -4,7 +4,6 @@ import {
   Alert,
   FlatList,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -28,7 +27,7 @@ import { useQuery } from '@tanstack/react-query';
 import { format, formatDistanceToNowStrict } from 'date-fns';
 import { es } from 'date-fns/locale';
 
-import { Body, Centered, ErrorBanner } from '@/components/ui';
+import { Body, ErrorBanner } from '@/components/ui';
 import { Composer } from '@/features/chat/components/Composer';
 import { DaySeparator, dayLabel } from '@/features/chat/components/DaySeparator';
 import { KeyAvatar } from '@/features/chat/components/KeyAvatar';
@@ -44,6 +43,7 @@ import { supabase } from '@/lib/supabase';
 import { useSession } from '@/stores/session';
 import { fonts, softUI, spacing, useTheme } from '@/theme';
 import type { ChatListItem, Conversation, ConversationMember, MessageWithMeta, Profile } from '@/lib/types';
+import { useCloseExpanded } from '@/components/ExpandFromOrigin';
 
 interface MemberWithProfile extends ConversationMember {
   profile: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_key' | 'last_seen_at' | 'show_presence'>;
@@ -223,7 +223,6 @@ function KeyboardSpacer() {
 
 function RequestAccessBar({ conversationId }: { conversationId: string }) {
   const t = useTheme();
-  const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<'idle' | 'pending' | 'done' | 'error'>('idle');
 
   const request = async () => {
@@ -279,6 +278,15 @@ function RequestAccessBar({ conversationId }: { conversationId: string }) {
 }
 
 export default function ChatRoom() {
+  return (
+    <>
+      <ChatRoomContent />
+    </>
+  );
+}
+
+function ChatRoomContent() {
+  const closeExpanded = useCloseExpanded();
   const t = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -538,7 +546,7 @@ export default function ChatRoom() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Volver"
-          onPress={() => router.back()}
+          onPress={closeExpanded}
           hitSlop={8}
           style={({ pressed }) => [styles.headerCircle, { opacity: pressed ? 0.7 : 1 }]}
         >
@@ -672,11 +680,12 @@ export default function ChatRoom() {
             }}
             ListEmptyComponent={
               messagesQuery.isLoading ? null : (
-                <Centered>
-                  <Body muted style={{ textAlign: 'center', transform: [{ scaleY: -1 }] }}>
-                    Este es el comienzo de la conversación. ¡Rompé el hielo! 🧊
-                  </Body>
-                </Centered>
+                <ChatStart
+                  title={title}
+                  avatarKey={isGroup ? conversation?.avatar_key : otherMember?.profile.avatar_key}
+                  isGroup={isGroup}
+                  onSend={(text) => void sendTextMessage(conversationId, text)}
+                />
               )
             }
             contentContainerStyle={{ paddingVertical: spacing(2), flexGrow: 1 }}
@@ -751,7 +760,94 @@ export default function ChatRoom() {
   );
 }
 
+const STARTERS_DM = ['👋 ¡Hola!', '¿Cómo va?', '¿Charlamos un rato?'];
+const STARTERS_GROUP = ['👋 ¡Hola a todos!', '¿Cómo andan?', 'Recién llego, ¡un gusto!'];
+
+/**
+ * Chat sin mensajes: la cara del chat y saludos rápidos que se mandan con un
+ * toque. La lista es `inverted`, así que se da vuelta con scaleY.
+ */
+function ChatStart({
+  title,
+  avatarKey,
+  isGroup,
+  onSend,
+}: {
+  title: string;
+  avatarKey: string | null | undefined;
+  isGroup: boolean;
+  onSend: (text: string) => void;
+}) {
+  const first = title.split(' ')[0];
+  return (
+    <View style={[styles.start, { transform: [{ scaleY: -1 }] }]}>
+      <KeyAvatar name={title} avatarKey={avatarKey} size={88} />
+      <Text style={styles.startTitle} numberOfLines={2}>
+        {isGroup ? title : `Charlá con ${first}`}
+      </Text>
+      <Text style={styles.startText}>
+        {isGroup ? 'Todavía no hay mensajes. Saludá al grupo:' : 'Todavía no se escribieron. Mandale un saludo:'}
+      </Text>
+      <View style={styles.startChips}>
+        {(isGroup ? STARTERS_GROUP : STARTERS_DM).map((text) => (
+          <Pressable
+            key={text}
+            accessibilityRole="button"
+            accessibilityLabel={`Enviar: ${text}`}
+            onPress={() => onSend(text)}
+            style={({ pressed }) => [styles.startChip, pressed && { backgroundColor: softUI.bgCardHover }]}
+          >
+            <Text style={styles.startChipText}>{text}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  start: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing(8),
+    gap: spacing(2),
+  },
+  startTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 20,
+    color: softUI.textPrimary,
+    textAlign: 'center',
+    marginTop: spacing(3),
+  },
+  startText: {
+    fontFamily: fonts.body,
+    fontSize: 14.5,
+    lineHeight: 20,
+    color: softUI.textSecondary,
+    textAlign: 'center',
+  },
+  startChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing(2),
+    marginTop: spacing(4),
+  },
+  startChip: {
+    height: 40,
+    paddingHorizontal: spacing(4),
+    borderRadius: 20,
+    backgroundColor: softUI.bgCard,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: softUI.borderSoft,
+    justifyContent: 'center',
+  },
+  startChipText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14.5,
+    color: softUI.textPrimary,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

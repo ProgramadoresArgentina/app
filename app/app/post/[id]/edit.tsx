@@ -2,18 +2,16 @@
  * Edición de un post existente (solo admins globales).
  */
 import React from 'react';
-import { ActivityIndicator } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Body, Button, Centered, ErrorBanner, Screen, Title } from '@/components/ui';
+import { Button, Centered, ErrorBanner, Screen, Title } from '@/components/ui';
 import { PageHeader } from '@/components/PageHeader';
-import { useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import { errorMessage } from '@/features/community/hooks';
 import { usePost, useUpdatePost } from '@/features/posts/hooks';
 import { PostEditor } from '@/features/posts/components/PostEditor';
+import { ArticleSkeleton } from '@/components/Skeletons';
 
 export default function EditPostScreen() {
-  const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const profile = useSession((s) => s.profile);
@@ -39,10 +37,7 @@ export default function EditPostScreen() {
       {post.isLoading ? (
         <>
           <PageHeader onBack={() => router.back()} />
-          <Centered>
-            <ActivityIndicator color={t.colors.primary} />
-            <Body muted>Cargando…</Body>
-          </Centered>
+          <ArticleSkeleton />
         </>
       ) : post.isError || !post.data ? (
         <>

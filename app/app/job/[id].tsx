@@ -2,11 +2,11 @@
  * Detalle de una oferta de trabajo.
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, Share, View } from 'react-native';
+import { Linking, ScrollView, Share, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { format, formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Body, Button, Centered, ErrorBanner, Screen, Tag, Title } from '@/components/ui';
+import { Body, Button, ErrorBanner, Screen, Tag, Title } from '@/components/ui';
 import { fonts, spacing, useTheme } from '@/theme';
 import { useSession } from '@/stores/session';
 import {
@@ -17,6 +17,7 @@ import {
   useJob,
 } from '@/features/community/hooks';
 import type { Job } from '@/lib/types';
+import { ArticleSkeleton } from '@/components/Skeletons';
 
 function jobShareText(job: Job): string {
   const lines = [
@@ -68,10 +69,7 @@ export default function JobDetailScreen() {
     <Screen>
       <Stack.Screen options={{ title: 'Oferta' }} />
       {job.isLoading ? (
-        <Centered>
-          <ActivityIndicator color={t.colors.primary} />
-          <Body muted>Cargando oferta…</Body>
-        </Centered>
+        <ArticleSkeleton />
       ) : job.isError ? (
         <ErrorBanner
           message={`No pudimos cargar la oferta: ${errorMessage(job.error)}`}

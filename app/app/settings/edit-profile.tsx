@@ -162,7 +162,7 @@ export default function EditProfileScreen() {
           setWebsite(savedVals.website);
           setInitial(savedVals);
           Keyboard.dismiss();
-          showToast({ title: 'Perfil actualizado', icon: 'checkmark' });
+          showToast({ title: 'Perfil actualizado', subtitle: 'Así te ve ahora la comunidad.', icon: 'checkmark-circle-outline' });
         },
         onError: (err) => Alert.alert('No se pudo guardar', errorMessage(err)),
       }
